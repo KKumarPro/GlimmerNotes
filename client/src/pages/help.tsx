@@ -25,13 +25,13 @@ import {
 
 export default function Help() {
   const [searchQuery, setSearchQuery] = useState("");
-  const [openItems, setOpenItems] = useState<number[]>([]);
+  const [openItems, setOpenItems] = useState<string[]>([]);
 
-  const toggleItem = (index: number) => {
+  const toggleItem = (question: string) => {
     setOpenItems(prev => 
-      prev.includes(index) 
-        ? prev.filter(i => i !== index)
-        : [...prev, index]
+      prev.includes(question)
+        ? prev.filter(q => q !== question)
+        : [...prev, question]
     );
   };
 
@@ -51,7 +51,7 @@ export default function Help() {
         },
         {
           question: "Can I make my memories private?",
-          answer: "Yes! When creating a memory, uncheck the 'Public' option to keep it private. Only you will be able to see private memories in your universe."
+          answer: "They already are. Only you can see the memories in your universe."
         }
       ]
     },
@@ -66,11 +66,11 @@ export default function Help() {
         },
         {
           question: "What happens if I don't care for my pet?",
-          answer: "Your pet's happiness and energy will gradually decrease over time. Regular care keeps your cosmic companion healthy and happy!"
+          answer: "Your pet waits patiently for you. Playing and exercise use up its energy, so let it eat and sleep too. When its bond is full, it reaches a new level!"
         },
         {
           question: "How do I invite a friend to co-care for my pet?",
-          answer: "Click 'Invite Co-Care Partner' on your pet page and enter your friend's username. They'll receive an invitation to help care for your pet."
+          answer: "Click 'Invite Co-Care Partner' on your pet page and enter your friend's username. From then on you both look after the same pet."
         }
       ]
     },
@@ -104,7 +104,7 @@ export default function Help() {
         },
         {
           question: "Are my messages private?",
-          answer: "Yes! All messages are encrypted and only visible to you and the person you're chatting with. We never read or store your private conversations."
+          answer: "Only you and the friend you're chatting with can open a conversation. Messages are deleted after 24 hours."
         },
         {
           question: "Can I create group chats?",
@@ -123,7 +123,7 @@ export default function Help() {
         },
         {
           question: "How do I challenge a friend to a game?",
-          answer: "Go to the Games Hub, select a game type, choose your opponent from your friends list, and click 'Create Game'. They'll be notified to join."
+          answer: "Go to the Games Hub, choose a friend, and pick a game. They'll be notified if they're online, and the game waits for them if they're not."
         },
         {
           question: "Can I play multiple games at once?",
@@ -138,7 +138,7 @@ export default function Help() {
       faqs: [
         {
           question: "How do I talk to the AI assistant?",
-          answer: "Click the chat bubble icon in the navigation bar to open the Cosmic Assistant. Ask questions about Glimmer features or get personalized suggestions."
+          answer: "Click the round robot button in the bottom right corner to open the Cosmic Assistant. Ask questions about Glimmer features or get personalized suggestions."
         },
         {
           question: "What can the AI assistant help me with?",
@@ -146,14 +146,14 @@ export default function Help() {
         },
         {
           question: "Is my conversation with the AI private?",
-          answer: "Yes, your conversations with the AI assistant are private and used only to provide you with better assistance."
+          answer: "Glimmer doesn't save these conversations. Your questions, and facts such as your streaks and your pet's stats, are sent to the AI services Groq or Google Gemini to get an answer, so avoid sharing anything sensitive. Your latest memories are only included when you ask about them."
         }
       ]
     }
   ];
 
   const quickLinks = [
-    { icon: <Settings className="w-5 h-5" />, title: "Account Settings", href: "/" },
+    { icon: <Settings className="w-5 h-5" />, title: "Dashboard", href: "/" },
     { icon: <Shield className="w-5 h-5" />, title: "Privacy Policy", href: "/privacy" },
     { icon: <Mail className="w-5 h-5" />, title: "Contact Support", href: "/contact" }
   ];
@@ -237,6 +237,11 @@ export default function Help() {
 
           {/* FAQ Categories */}
           <div className="space-y-6">
+            {filteredCategories.length === 0 && (
+              <p className="text-center text-muted-foreground py-8" data-testid="no-results">
+                Nothing matches "{searchQuery}". Try another word.
+              </p>
+            )}
             {filteredCategories.map((category, categoryIndex) => (
               <motion.div
                 key={category.title}
@@ -257,19 +262,19 @@ export default function Help() {
                     <div className="space-y-4">
                       {category.faqs.map((faq, faqIndex) => (
                         <Collapsible
-                          key={faqIndex}
-                          open={openItems.includes(categoryIndex * 100 + faqIndex)}
-                          onOpenChange={() => toggleItem(categoryIndex * 100 + faqIndex)}
+                          key={faq.question}
+                          open={openItems.includes(faq.question)}
+                          onOpenChange={() => toggleItem(faq.question)}
                         >
                           <CollapsibleTrigger asChild>
                             <Button
                               variant="ghost"
-                              className="w-full justify-between p-4 h-auto text-left glassmorphism hover:bg-muted/50"
+                              className="w-full justify-between gap-3 whitespace-normal p-4 h-auto text-left glassmorphism hover:bg-muted/50"
                               data-testid={`faq-trigger-${categoryIndex}-${faqIndex}`}
                             >
                               <span className="font-medium text-foreground">{faq.question}</span>
                               <ChevronDown className={`w-4 h-4 transition-transform ${
-                                openItems.includes(categoryIndex * 100 + faqIndex) ? 'rotate-180' : ''
+                                openItems.includes(faq.question) ? 'rotate-180' : ''
                               }`} />
                             </Button>
                           </CollapsibleTrigger>

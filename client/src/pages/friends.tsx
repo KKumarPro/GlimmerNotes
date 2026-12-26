@@ -6,22 +6,17 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { ConfirmButton } from "@/components/ConfirmButton";
+import { ContentSkeleton, ErrorState } from "@/components/PageStates";
+import { PersonAvatar, personName } from "@/components/PersonAvatar";
+import { Link } from "wouter";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
-import { Users, UserPlus, MessageCircle, Gamepad2, Check, X, Zap } from "lucide-react";
+import { Users, UserPlus, UserMinus, MessageCircle, Gamepad2, Check, X, Zap } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
-import type { Friend } from "@shared/schema";
+import type { FriendWithDetails } from "@shared/schema";
 import Snowfall from "react-snowfall";
 
-
-interface FriendWithDetails extends Friend {
-  friend?: {
-    id: string;
-    username: string;
-    displayName: string | null;
-  };
-}
 
 export default function Friends() {
   const { user } = useAuth();
@@ -30,15 +25,13 @@ export default function Friends() {
   const [addFriendDialogOpen, setAddFriendDialogOpen] = useState(false);
   const [friendUsername, setFriendUsername] = useState("");
 
-  const { data: friendsData = [], isLoading } = useQuery<FriendWithDetails[]>({
+  const { data: friends = [], isLoading, error } = useQuery<FriendWithDetails[]>({
     queryKey: ["/api/friends"],
   });
 
-  const friends = friendsData as FriendWithDetails[];
-
   const addFriendMutation = useMutation({
     mutationFn: async (username: string) => {
-      const response = await apiRequest("POST", "/api/friends", { friendId: username });
+      const response = await apiRequest("POST", "/api/friends", { username });
       return response.json();
     },
     onSuccess: () => {
@@ -50,55 +43,53 @@ export default function Friends() {
         description: "Your friend request has been sent!",
       });
     },
-    onError: () => {
+    onError: (error: Error) => {
       toast({
-        title: "Error",
-        description: "Failed to send friend request. Please try again.",
+        title: "Request not sent",
+        description: error.message,
         variant: "destructive",
       });
     },
   });
 
   const updateFriendshipMutation = useMutation({
-    mutationFn: async ({ id, status }: { id: string; status: string }) => {
-      const response = await apiRequest("PATCH", `/api/friends/${id}`, { status });
-      return response.json();
-    },
+    mutationFn: ({ id, action }: { id: string; action: "accept" | "remove" }) =>
+      action === "accept"
+        ? apiRequest("PATCH", `/api/friends/${id}`, { status: "accepted" })
+        : apiRequest("DELETE", `/api/friends/${id}`),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/friends"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/friends/conversations"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/pet"] });
       queryClient.invalidateQueries({ queryKey: ["/api/dashboard"] });
     },
-    onError: () => {
+    onError: (error: Error) => {
       toast({
-        title: "Error",
-        description: "Failed to update friendship status.",
+        title: "That didn't work",
+        description: error.message,
         variant: "destructive",
       });
     },
   });
 
-  const handleAddFriend = () => {
+  const handleAddFriend = (event: React.FormEvent) => {
+    event.preventDefault();
     if (friendUsername.trim()) {
       addFriendMutation.mutate(friendUsername.trim());
     }
   };
 
-  const handleFriendshipAction = (id: string, status: string) => {
-    updateFriendshipMutation.mutate({ id, status });
+  const handleFriendshipAction = (id: string, action: "accept" | "remove") => {
+    updateFriendshipMutation.mutate({ id, action });
   };
 
   const acceptedFriends = friends.filter(f => f.status === "accepted");
-  const pendingRequests = friends.filter(f => f.status === "pending");
+  const pending = friends.filter(f => f.status === "pending");
+  const pendingRequests = pending.filter(f => f.friendId === user?.id);
+  const sentRequests = pending.filter(f => f.userId === user?.id);
 
-  if (isLoading) {
-    return (
-      <Layout>
-        <div className="flex items-center justify-center min-h-screen">
-          <div className="animate-spin rounded-full h-32 w-32 border-b-2 border-primary"></div>
-        </div>
-      </Layout>
-    );
-  }
+  if (isLoading) return <Layout><ContentSkeleton /></Layout>;
+  if (error) return <Layout><ErrorState error={error} /></Layout>;
 
   return (
     <Layout>
@@ -138,12 +129,13 @@ export default function Friends() {
                             Add Friend
                           </Button>
                         </DialogTrigger>
-                        <DialogContent className="glassmorphism border-border/50" data-testid="dialog-add-friend">
+                        <DialogContent className="glassmorphism border-border/50" aria-describedby={undefined} data-testid="dialog-add-friend">
                           <DialogHeader>
                             <DialogTitle className="text-foreground">Add New Friend</DialogTitle>
                           </DialogHeader>
-                          <div className="space-y-4">
+                          <form onSubmit={handleAddFriend} className="space-y-4">
                             <Input
+                              aria-label="Friend's username"
                               placeholder="Enter friend's username..."
                               value={friendUsername}
                               onChange={(e) => setFriendUsername(e.target.value)}
@@ -151,14 +143,14 @@ export default function Friends() {
                               data-testid="input-friend-username"
                             />
                             <Button
-                              onClick={handleAddFriend}
+                              type="submit"
                               disabled={addFriendMutation.isPending || !friendUsername.trim()}
                               className="w-full bg-gradient-to-r from-primary to-accent hover:from-primary/90 hover:to-accent/90"
                               data-testid="button-send-request"
                             >
                               {addFriendMutation.isPending ? "Sending..." : "Send Friend Request"}
                             </Button>
-                          </div>
+                          </form>
                         </DialogContent>
                       </Dialog>
                     </div>
@@ -171,7 +163,7 @@ export default function Friends() {
                       </div>
                     ) : (
                       <div className="space-y-4">
-                        {acceptedFriends.map((friendship: any, index: number) => (
+                        {acceptedFriends.map((friendship, index) => (
                           <motion.div
                             key={friendship.id}
                             className="flex items-center justify-between p-4 bg-muted/30 rounded-xl"
@@ -181,14 +173,10 @@ export default function Friends() {
                             data-testid={`friend-item-${index}`}
                           >
                             <div className="flex items-center space-x-4">
-                              <Avatar className="w-12 h-12 bg-gradient-to-r from-primary to-accent">
-                                <AvatarFallback className="bg-transparent text-white">
-                                  {friendship.friend?.displayName?.[0] || friendship.friend?.username?.[0] || "F"}
-                                </AvatarFallback>
-                              </Avatar>
+                              <PersonAvatar person={friendship.friend} online={friendship.online} className="w-12 h-12" />
                               <div>
                                 <p className="text-foreground font-medium" data-testid={`friend-name-${index}`}>
-                                  {friendship.friend?.displayName || friendship.friend?.username || "Friend"}
+                                  {personName(friendship.friend)}
                                 </p>
                                 <p className="text-sm text-muted-foreground flex items-center">
                                   <Zap className="w-3 h-3 mr-1" />
@@ -197,26 +185,32 @@ export default function Friends() {
                               </div>
                             </div>
                             <div className="flex items-center space-x-2">
-                              <a href={`/chat/${friendship.userId === user?.id ? friendship.friendId : friendship.userId}`}>
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  className="p-2 hover:bg-muted/50"
-                                  data-testid={`button-chat-${index}`}
-                                >
+                              <Button asChild size="sm" variant="ghost" className="p-2 hover:bg-muted/50" data-testid={`button-chat-${index}`}>
+                                <Link href={`/chat/${friendship.friend.id}`} aria-label={`Chat with ${personName(friendship.friend)}`}>
                                   <MessageCircle className="w-4 h-4" />
-                                </Button>
-                              </a>
-                              <a href="/games">
+                                </Link>
+                              </Button>
+                              <Button asChild size="sm" variant="ghost" className="p-2 hover:bg-muted/50" data-testid={`button-games-${index}`}>
+                                <Link href={`/games?friend=${friendship.friend.id}`} aria-label={`Play with ${personName(friendship.friend)}`}>
+                                  <Gamepad2 className="w-4 h-4" />
+                                </Link>
+                              </Button>
+                              <ConfirmButton
+                                title={`Remove ${personName(friendship.friend)}?`}
+                                description="Your streak ends, and you stop sharing a pet if you share one."
+                                action="Remove friend"
+                                onConfirm={() => handleFriendshipAction(friendship.id, "remove")}
+                              >
                                 <Button
                                   size="sm"
                                   variant="ghost"
                                   className="p-2 hover:bg-muted/50"
-                                  data-testid={`button-games-${index}`}
+                                  aria-label={`Remove ${personName(friendship.friend)}`}
+                                  data-testid={`button-remove-${index}`}
                                 >
-                                  <Gamepad2 className="w-4 h-4" />
+                                  <UserMinus className="w-4 h-4" />
                                 </Button>
-                              </a>
+                              </ConfirmButton>
                             </div>
                           </motion.div>
                         ))}
@@ -250,13 +244,13 @@ export default function Friends() {
                       <div className="flex justify-between items-center">
                         <span className="text-muted-foreground">Active Streaks</span>
                         <span className="text-foreground font-semibold" data-testid="text-active-streaks">
-                          {acceptedFriends.filter((f: any) => f.streakCount > 0).length}
+                          {acceptedFriends.filter((f) => (f.streakCount ?? 0) > 0).length}
                         </span>
                       </div>
                       <div className="flex justify-between items-center">
-                        <span className="text-muted-foreground">Longest Streak</span>
+                        <span className="text-muted-foreground">Best Streak</span>
                         <span className="text-foreground font-semibold" data-testid="text-longest-streak">
-                          {Math.max(...acceptedFriends.map((f: any) => f.streakCount), 0)} days
+                          {Math.max(...acceptedFriends.map((f) => f.streakCount ?? 0), 0)} days
                         </span>
                       </div>
                     </div>
@@ -279,20 +273,16 @@ export default function Friends() {
                       <p className="text-muted-foreground text-center py-4">No pending requests</p>
                     ) : (
                       <div className="space-y-3">
-                        {pendingRequests.map((request: any, index: number) => (
+                        {pendingRequests.map((request, index) => (
                           <div 
                             key={request.id} 
                             className="flex items-center justify-between"
                             data-testid={`request-item-${index}`}
                           >
                             <div className="flex items-center space-x-3">
-                              <Avatar className="w-8 h-8 bg-gradient-to-r from-accent to-primary">
-                                <AvatarFallback className="bg-transparent text-white text-sm">
-                                  {request.friend?.displayName?.[0] || request.friend?.username?.[0] || "F"}
-                                </AvatarFallback>
-                              </Avatar>
+                              <PersonAvatar person={request.friend} className="w-8 h-8 text-sm" />
                               <span className="text-foreground text-sm" data-testid={`request-name-${index}`}>
-                                {request.friend?.displayName || request.friend?.username || "Friend"}
+                                {personName(request.friend)}
                               </span>
                             </div>
                             <div className="flex space-x-2">
@@ -300,7 +290,8 @@ export default function Friends() {
                                 size="sm"
                                 variant="ghost"
                                 className="p-1 text-primary hover:text-primary/80"
-                                onClick={() => handleFriendshipAction(request.id, "accepted")}
+                                onClick={() => handleFriendshipAction(request.id, "accept")}
+                                aria-label="Accept"
                                 data-testid={`button-accept-${index}`}
                               >
                                 <Check className="w-4 h-4" />
@@ -309,12 +300,31 @@ export default function Friends() {
                                 size="sm"
                                 variant="ghost"
                                 className="p-1 text-destructive hover:text-destructive/80"
-                                onClick={() => handleFriendshipAction(request.id, "blocked")}
+                                onClick={() => handleFriendshipAction(request.id, "remove")}
+                                aria-label="Decline"
                                 data-testid={`button-reject-${index}`}
                               >
                                 <X className="w-4 h-4" />
                               </Button>
                             </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {sentRequests.length > 0 && (
+                      <div className="mt-4 pt-4 border-t border-border/50 space-y-2" data-testid="sent-requests">
+                        <p className="text-xs text-muted-foreground">Sent, waiting for an answer</p>
+                        {sentRequests.map((request) => (
+                          <div key={request.id} className="flex items-center justify-between text-sm text-foreground">
+                            {personName(request.friend)}
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="text-muted-foreground"
+                              onClick={() => handleFriendshipAction(request.id, "remove")}
+                            >
+                              Cancel
+                            </Button>
                           </div>
                         ))}
                       </div>

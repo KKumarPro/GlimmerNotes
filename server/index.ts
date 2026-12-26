@@ -1,71 +1,62 @@
-import express, { type Request, Response, NextFunction } from "express";
-import { registerRoutes } from "./routes";
-import { setupVite, serveStatic, log } from "./vite";
+import { createApp } from "./app";
+import { closeDatabase } from "./db";
+import { env } from "./env";
+import { startJobs } from "./jobs";
+import { log, logError } from "./log";
+import { reportMetrics } from "./metrics";
+import { closeAllSockets } from "./realtime";
+import { serveStatic } from "./static";
 
-const app = express();
-app.use(express.json());
-app.use(express.urlencoded({ extended: false }));
+const { app, server, useErrorHandler } = createApp();
 
-app.use((req, res, next) => {
-  const start = Date.now();
-  const path = req.path;
-  let capturedJsonResponse: Record<string, any> | undefined = undefined;
+// The build replaces process.env.NODE_ENV, which leaves Vite out of the
+// production bundle.
+if (process.env.NODE_ENV !== "production") {
+  const { setupVite } = await import("./vite");
+  await setupVite(app, server);
+} else {
+  serveStatic(app);
+}
+useErrorHandler();
 
-  const originalResJson = res.json;
-  res.json = function (bodyJson, ...args) {
-    capturedJsonResponse = bodyJson;
-    return originalResJson.apply(res, [bodyJson, ...args]);
-  };
+const stopJobs = startJobs();
+const stopReports = reportMetrics();
 
-  res.on("finish", () => {
-    const duration = Date.now() - start;
-    if (path.startsWith("/api")) {
-      let logLine = `${req.method} ${path} ${res.statusCode} in ${duration}ms`;
-      if (capturedJsonResponse) {
-        logLine += ` :: ${JSON.stringify(capturedJsonResponse)}`;
-      }
+let stopping = false;
+async function stop(code: number) {
+  if (stopping) return;
+  stopping = true;
+  // Finish requests in progress, but never hang on one.
+  setTimeout(() => process.exit(code), 5000).unref();
+  stopJobs();
+  stopReports();
+  closeAllSockets();
+  if (server.listening) {
+    await new Promise((resolve) => {
+      server.close(resolve);
+      server.closeIdleConnections();
+    });
+  }
+  await closeDatabase();
+  process.exit(code);
+}
 
-      if (logLine.length > 80) {
-        logLine = logLine.slice(0, 79) + "…";
-      }
+process.on("SIGINT", () => void stop(0));
+process.on("SIGTERM", () => void stop(0));
 
-      log(logLine);
-    }
+// The state is unknown after a bug like this, so restart cleanly. Hosts start the app again.
+for (const event of ["uncaughtException", "unhandledRejection"] as const) {
+  process.on(event, (error) => {
+    logError("Unexpected error, shutting down", error);
+    void stop(1);
   });
+}
 
-  next();
+server.on("error", (error: NodeJS.ErrnoException) => {
+  logError(error.code === "EADDRINUSE"
+    ? `Port ${env.port} is already in use. Set PORT in .env to use another one.`
+    : "Server error", error);
+  void stop(1);
 });
 
-(async () => {
-  const server = await registerRoutes(app);
-
-  app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
-    const status = err.status || err.statusCode || 500;
-    const message = err.message || "Internal Server Error";
-
-    res.status(status).json({ message });
-    throw err;
-  });
-
-  // importantly only setup vite in development and after
-  // setting up all the other routes so the catch-all route
-  // doesn't interfere with the other routes
-  if (app.get("env") === "development") {
-    await setupVite(app, server);
-  } else {
-    serveStatic(app);
-  }
-
-  // ALWAYS serve the app on the port specified in the environment variable PORT
-  // Other ports are firewalled. Default to 5000 if not specified.
-  // this serves both the API and the client.
-  // It is the only port that is not firewalled.
-  const port = parseInt(process.env.PORT || '5000', 10);
-  server.listen({
-    port,
-    host: "0.0.0.0",
-    reusePort: true,
-  }, () => {
-    log(`serving on port ${port}`);
-  });
-})();
+server.listen(env.port, () => log(`Glimmer is running at http://localhost:${env.port}`));

@@ -1,72 +1,94 @@
 import { createContext, useContext, useEffect, useState, ReactNode } from "react";
+import type { ServerEvent } from "@shared/events";
+import type { ChatMessage } from "@shared/schema";
+import { queryClient } from "@/lib/queryClient";
+import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "./use-auth";
 
-interface SocketContextType {
-  socket: WebSocket | null;
-  isConnected: boolean;
-  sendMessage: (message: any) => void;
+const SocketContext = createContext<{ isConnected: boolean }>({ isConnected: false });
+
+const refresh = (...keys: string[]) =>
+  keys.forEach((key) => queryClient.invalidateQueries({ queryKey: [key] }));
+
+/** Adds a message to an open conversation, once. */
+export function addChatMessage(friendId: string, message: ChatMessage, replaceId?: string) {
+  queryClient.setQueryData<ChatMessage[]>(["/api/chat", friendId], (messages) =>
+    messages && [
+      ...messages.filter((m) => m.id !== message.id && m.id !== replaceId),
+      message,
+    ]);
 }
 
-const SocketContext = createContext<SocketContextType | null>(null);
-
+/** Keeps loaded data up to date while the server pushes changes. */
 export function SocketProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
-  const [socket, setSocket] = useState<WebSocket | null>(null);
+  const { toast } = useToast();
   const [isConnected, setIsConnected] = useState(false);
+  const userId = user?.id;
 
   useEffect(() => {
-    if (!user) return;
+    if (!userId) return;
+    let socket: WebSocket;
+    let retryTimer: ReturnType<typeof setTimeout>;
+    let attempts = 0;
+    let stopped = false;
 
-    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const host = window.location.host;
-    const wsUrl = `${protocol}//${host}/ws`;
-    
-    let ws: WebSocket;
-    try {
-      ws = new WebSocket(wsUrl);
-    } catch (error) {
-      console.error('Failed to create WebSocket:', error);
-      return;
-    }
-
-    ws.onopen = () => {
-      setIsConnected(true);
-      ws.send(JSON.stringify({ type: 'auth', userId: user.id }));
+    const handleEvent = (event: ServerEvent) => {
+      switch (event.type) {
+        case "chat": {
+          const { senderId, receiverId } = event.message;
+          addChatMessage(senderId === userId ? receiverId! : senderId, event.message);
+          refresh("/api/friends", "/api/friends/conversations");
+          break;
+        }
+        case "friends":
+          refresh("/api/friends", "/api/friends/conversations", "/api/dashboard");
+          if (event.requestFrom) {
+            toast({ title: "New friend request", description: `${event.requestFrom} wants to connect.` });
+          }
+          break;
+        case "pet":
+          refresh("/api/pet", "/api/friends", "/api/dashboard");
+          break;
+        case "game":
+          refresh("/api/games", "/api/friends", "/api/dashboard");
+          if (event.challenger) {
+            toast({ title: "New game", description: `${event.challenger} challenged you! Find it under Games.` });
+          }
+          break;
+      }
     };
 
-    ws.onclose = () => {
-      setIsConnected(false);
+    const connect = () => {
+      const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+      socket = new WebSocket(`${protocol}//${window.location.host}/ws`);
+
+      socket.onopen = () => {
+        setIsConnected(true);
+        // Catch up on anything that was missed while disconnected.
+        if (attempts > 0) queryClient.invalidateQueries();
+        attempts = 0;
+      };
+      socket.onmessage = (message) => handleEvent(JSON.parse(message.data));
+      socket.onclose = () => {
+        if (stopped) return;
+        setIsConnected(false);
+        const delay = Math.min(1000 * 2 ** attempts, 30_000);
+        attempts += 1;
+        retryTimer = setTimeout(connect, delay);
+      };
     };
 
-    ws.onerror = (error) => {
-      console.error('WebSocket error:', error);
-      setIsConnected(false);
-    };
-
-    setSocket(ws);
-
+    connect();
     return () => {
-      ws.close();
+      stopped = true;
+      clearTimeout(retryTimer);
+      socket.close();
+      setIsConnected(false);
     };
-  }, [user]);
+  }, [userId, toast]);
 
-  const sendMessage = (message: any) => {
-    if (socket && socket.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify(message));
-    }
-  };
-
-  return (
-    <SocketContext.Provider value={{ socket, isConnected, sendMessage }}>
-      {children}
-    </SocketContext.Provider>
-  );
+  return <SocketContext.Provider value={{ isConnected }}>{children}</SocketContext.Provider>;
 }
 
-export function useSocket() {
-  const context = useContext(SocketContext);
-  if (!context) {
-    throw new Error("useSocket must be used within a SocketProvider");
-  }
-  return context;
-}
+export const useSocket = () => useContext(SocketContext);

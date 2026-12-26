@@ -3,38 +3,19 @@ import { motion } from "framer-motion";
 import { Layout } from "@/components/Layout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Zap, Star, Users, Heart, Sparkles } from "lucide-react";
-import cosmicBg from "@assets/Untitled_1766157378996.png";
-import type { User, Activity } from "@shared/schema";
+import cosmicBg from "@/assets/cosmic-bg.webp";
+import { ContentSkeleton, ErrorState } from "@/components/PageStates";
+import type { DashboardData } from "@shared/schema";
 import Snowfall from "react-snowfall";
 
 
-interface DashboardData {
-  user: User;
-  memories: number;
-  friends: number;
-  pet: any;
-  activities: Activity[];
-}
-
 export default function Dashboard() {
-  const { data: dashboardData, isLoading } = useQuery<DashboardData>({
+  const { data: dashboardData, isLoading, error } = useQuery<DashboardData>({
     queryKey: ["/api/dashboard"],
   });
 
-  if (isLoading) {
-    return (
-      <div 
-        className="min-h-screen flex items-center justify-center"
-        style={{
-          backgroundImage: `url(${cosmicBg})`,
-          backgroundSize: 'cover',
-          backgroundPosition: 'center',
-        }}
-      >
-        <div className="text-white text-xl">Loading...</div>
-      </div>
-    );
-  }
+  if (isLoading) return <Layout><ContentSkeleton /></Layout>;
+  if (error) return <Layout><ErrorState error={error} /></Layout>;
 
   const user = dashboardData?.user;
   const activities = dashboardData?.activities || [];
@@ -97,7 +78,7 @@ export default function Dashboard() {
                     <Star className="w-6 h-6 text-white" />
                   </div>
                   <h3 className="text-2xl font-bold text-foreground mb-1" data-testid="text-memories-count">
-                    {user?.memoriesCount || 0}
+                    {dashboardData?.memories ?? 0}
                   </h3>
                   <p className="text-sm text-muted-foreground">Memories</p>
                 </CardContent>
@@ -115,7 +96,7 @@ export default function Dashboard() {
                     <Users className="w-6 h-6 text-white" />
                   </div>
                   <h3 className="text-2xl font-bold text-foreground mb-1" data-testid="text-friends-count">
-                    {user?.friendsCount || 0}
+                    {dashboardData?.friends ?? 0}
                   </h3>
                   <p className="text-sm text-muted-foreground">Friends</p>
                 </CardContent>
@@ -133,7 +114,7 @@ export default function Dashboard() {
                     <Heart className="w-6 h-6 text-white" />
                   </div>
                   <h3 className="text-2xl font-bold text-foreground mb-1" data-testid="text-pet-level">
-                    {user?.petLevel || 1}
+                    {dashboardData?.petLevel ?? 1}
                   </h3>
                   <p className="text-sm text-muted-foreground">Pet Level</p>
                 </CardContent>

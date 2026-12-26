@@ -1,0 +1,31 @@
+# Render Blueprint: in Render choose New > Blueprint and pick this repository.
+# Check the plans and prices that Render shows before you confirm.
+services:
+  - type: web
+    name: glimmer
+    runtime: node
+    plan: 0.5c-512mb
+    # Next to the Neon database, which is in Singapore too.
+    region: singapore
+    # Rate limits and live events are kept in memory, so run a single instance.
+    numInstances: 1
+    # Vite and the other build tools are development packages.
+    buildCommand: npm ci --include=dev && npm run build
+    # Database tables are brought up to date when the server starts.
+    startCommand: node dist/index.js
+    # A version that doesn't become healthy never replaces the running one.
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22"
+      - key: SESSION_SECRET
+        generateValue: true
+      # Render asks for these three. DATABASE_URL is Neon's direct address, without "-pooler".
+      - key: DATABASE_URL
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false

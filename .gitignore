@@ -9,3 +9,9 @@ vite.config.ts.*
 # Replit junk
 .replit
 .local/
+
+# Built-in development database
+.data/
+
+# Database backups contain private data
+backups/

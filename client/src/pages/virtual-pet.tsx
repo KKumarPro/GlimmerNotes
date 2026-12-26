@@ -11,17 +11,9 @@ import { Input } from "@/components/ui/input";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { Heart, Zap, Users, Coffee, Gamepad2, Moon, Dumbbell, UserPlus } from "lucide-react";
-import type { Pet } from "@shared/schema";
+import { ContentSkeleton, ErrorState } from "@/components/PageStates";
+import type { PetWithPartner } from "@shared/schema";
 import Snowfall from "react-snowfall";
-
-// Defined extended interface with the specific property name 'coCarePartner'
-interface PetWithPartner extends Pet {
-  coCarePartner?: {
-    id: string;
-    username: string;
-    displayName?: string | null;
-  } | null;
-}
 
 export default function VirtualPet() {
   const { toast } = useToast();
@@ -29,7 +21,7 @@ export default function VirtualPet() {
   const [inviteDialogOpen, setInviteDialogOpen] = useState(false);
   const [friendUsername, setFriendUsername] = useState("");
 
-  const { data: pet, isLoading } = useQuery<PetWithPartner>({
+  const { data: pet, isLoading, error } = useQuery<PetWithPartner | null>({
     queryKey: ["/api/pet"],
   });
 
@@ -43,15 +35,15 @@ export default function VirtualPet() {
       queryClient.invalidateQueries({ queryKey: ["/api/dashboard"] });
       if (data.response) {
         toast({
-          title: "Pet Action",
+          title: data.leveledUp ? `${data.pet.name} reached level ${data.pet.level}! 🎉` : data.pet.name,
           description: data.response,
         });
       }
     },
-    onError: () => {
+    onError: (error: Error) => {
       toast({
-        title: "Error",
-        description: "Failed to perform pet action. Please try again.",
+        title: "That didn't work",
+        description: error.message,
         variant: "destructive",
       });
     },
@@ -59,7 +51,7 @@ export default function VirtualPet() {
 
   const inviteFriendMutation = useMutation({
     mutationFn: async (username: string) => {
-      const response = await apiRequest("POST", "/api/pet/co-care", { friendId: username });
+      const response = await apiRequest("POST", "/api/pet/co-care", { username });
       return response.json();
     },
     onSuccess: () => {
@@ -67,16 +59,27 @@ export default function VirtualPet() {
       setInviteDialogOpen(false);
       setFriendUsername("");
       toast({
-        title: "Invitation Sent",
-        description: "Co-care invitation sent to your friend!",
+        title: "Pet shared",
+        description: "You now look after your pet together!",
       });
     },
-    onError: () => {
+    onError: (error: Error) => {
       toast({
-        title: "Error",
-        description: "Failed to send invitation. Please try again.",
+        title: "Couldn't share your pet",
+        description: error.message,
         variant: "destructive",
       });
+    },
+  });
+
+  const endCoCareMutation = useMutation({
+    mutationFn: () => apiRequest("DELETE", "/api/pet/co-care"),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/pet"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/dashboard"] });
+    },
+    onError: (error: Error) => {
+      toast({ title: "That didn't work", description: error.message, variant: "destructive" });
     },
   });
 
@@ -85,6 +88,7 @@ export default function VirtualPet() {
   };
 
   const handlePetClick = () => {
+    if (petActionMutation.isPending) return;
     const actions = ["play", "feed"];
     const randomAction = actions[Math.floor(Math.random() * actions.length)];
     handlePetAction(randomAction);
@@ -96,15 +100,8 @@ export default function VirtualPet() {
     }
   };
 
-  if (isLoading) {
-    return (
-      <Layout>
-        <div className="flex items-center justify-center min-h-screen">
-          <div className="animate-spin rounded-full h-32 w-32 border-b-2 border-primary"></div>
-        </div>
-      </Layout>
-    );
-  }
+  if (isLoading) return <Layout><ContentSkeleton /></Layout>;
+  if (error) return <Layout><ErrorState error={error} /></Layout>;
 
   if (!pet) {
     return (
@@ -125,16 +122,6 @@ export default function VirtualPet() {
   const happiness = pet.happiness ?? 50;
   const energy = pet.energy ?? 50;
   const bond = pet.bond ?? 30;
-
-  // Sanitized object for 3D component
-  const sanitizedPet = {
-    ...pet,
-    level: pet.level ?? 1,
-    happiness: happiness,
-    energy: energy,
-    bond: bond,
-    mood: pet.mood ?? "Neutral"
-  };
 
   return (
     <Layout>
@@ -159,7 +146,7 @@ export default function VirtualPet() {
             >
               <Card className="glassmorphism" data-testid="card-pet-display">
                 <CardContent className="p-8">
-                  <VirtualPet3D pet={sanitizedPet} onPetClick={handlePetClick} />
+                  <VirtualPet3D name={pet.name} happiness={happiness} onPetClick={handlePetClick} />
                   
                   <div className="mt-6 space-y-4">
                     <div className="flex justify-between items-center">
@@ -302,9 +289,8 @@ export default function VirtualPet() {
                     <CardTitle className="text-lg text-foreground">Co-Care Partner</CardTitle>
                   </CardHeader>
                   <CardContent>
-                    {/* Fixed: Use pet.coCarePartner directly */}
                     {pet.coCarePartner ? (
-                      <div className="co-care-info flex items-center gap-4">
+                      <div className="co-care-info flex flex-wrap items-center gap-4">
                          <div className="w-12 h-12 rounded-full bg-gradient-to-r from-accent to-primary flex items-center justify-center">
                             <Users className="w-6 h-6 text-white" />
                          </div>
@@ -316,6 +302,16 @@ export default function VirtualPet() {
                               {pet.coCarePartner.displayName || pet.coCarePartner.username}
                             </p>
                          </div>
+                         <Button
+                           variant="outline"
+                           size="sm"
+                           className="ml-auto"
+                           disabled={endCoCareMutation.isPending}
+                           onClick={() => endCoCareMutation.mutate()}
+                           data-testid="button-end-co-care"
+                         >
+                           Stop sharing
+                         </Button>
                       </div>
                     ) : (
                       <div className="co-care-add text-center">
@@ -335,12 +331,13 @@ export default function VirtualPet() {
                             Invite Co-Care Partner
                           </Button>
                         </DialogTrigger>
-                        <DialogContent className="glassmorphism border-border/50" data-testid="dialog-invite-partner">
+                        <DialogContent className="glassmorphism border-border/50" aria-describedby={undefined} data-testid="dialog-invite-partner">
                           <DialogHeader>
                             <DialogTitle className="text-foreground">Invite Co-Care Partner</DialogTitle>
                           </DialogHeader>
                           <div className="space-y-4">
                             <Input
+                              aria-label="Friend's username"
                               placeholder="Enter friend's username..."
                               value={friendUsername}
                               onChange={(e) => setFriendUsername(e.target.value)}
@@ -353,7 +350,7 @@ export default function VirtualPet() {
                               className="w-full bg-gradient-to-r from-primary to-accent hover:from-primary/90 hover:to-accent/90"
                               data-testid="button-send-invite"
                             >
-                              {inviteFriendMutation.isPending ? "Sending..." : "Send Invitation"}
+                              {inviteFriendMutation.isPending ? "Sharing..." : "Share My Pet"}
                             </Button>
                           </div>
                         </DialogContent>

@@ -1,122 +1,140 @@
+import type { Express, RequestHandler } from "express";
+import connectPgSimple from "connect-pg-simple";
+import session from "express-session";
 import passport from "passport";
 import { Strategy as LocalStrategy } from "passport-local";
-import { Express } from "express";
-import session from "express-session";
-import { scrypt, randomBytes, timingSafeEqual } from "crypto";
-import { promisify } from "util";
-import { storage } from "./storage";
-import { User as SelectUser, insertUserSchema } from "@shared/schema";
 import { z } from "zod";
+import type { PublicUser, User as DbUser } from "@shared/schema";
+import { visibleStreak } from "@shared/streaks";
+import { pool } from "./db";
+import { env } from "./env";
+import { HttpError, handle, limiter } from "./http";
+import { logError } from "./log";
+import { hashPassword, isLegacyHash, verifyPassword } from "./passwords";
+import { closeSessionSockets } from "./realtime";
+import { storage } from "./storage";
 
 declare global {
   namespace Express {
-    interface User extends SelectUser {}
+    interface User extends PublicUser {}
   }
 }
 
-const scryptAsync = promisify(scrypt);
-
-async function hashPassword(password: string) {
-  const salt = randomBytes(16).toString("hex");
-  const buf = (await scryptAsync(password, salt, 64)) as Buffer;
-  return `${buf.toString("hex")}.${salt}`;
+export function toPublicUser({ password, ...user }: DbUser): PublicUser {
+  return {
+    ...user,
+    currentStreak: visibleStreak(user.currentStreak ?? 0, user.lastActive, new Date()),
+  };
 }
 
-async function comparePasswords(supplied: string, stored: string) {
-  const [hashed, salt] = stored.split(".");
-  const hashedBuf = Buffer.from(hashed, "hex");
-  const suppliedBuf = (await scryptAsync(supplied, salt, 64)) as Buffer;
-  return timingSafeEqual(hashedBuf, suppliedBuf);
-}
+export const newPasswordSchema = z.string()
+  .min(8, "Password must be at least 8 characters")
+  .max(200, "Password must be at most 200 characters");
+
+export const displayNameSchema = z.string().trim()
+  .min(1, "Display name is required")
+  .max(50, "Display name must be at most 50 characters");
 
 const registerSchema = z.object({
-  username: z.string().min(3, "Username must be at least 3 characters"),
-  email: z.string().email("Invalid email address"),
-  password: z.string().min(6, "Password must be at least 6 characters"),
-  displayName: z.string().min(1, "Display name is required").transform(val => val.trim()),
-}).refine((data) => data.displayName.length > 0, {
-  message: "Display name cannot be empty",
-  path: ["displayName"],
+  username: z.string().trim()
+    .min(3, "Username must be at least 3 characters")
+    .max(30, "Username must be at most 30 characters"),
+  email: z.string().trim().max(254).email("Invalid email address"),
+  password: newPasswordSchema,
+  displayName: displayNameSchema,
 });
 
-export function setupAuth(app: Express) {
-  const sessionSettings: session.SessionOptions = {
-    secret: process.env.SESSION_SECRET!,
+/** Adds login to the app. Returns the session middleware, which the WebSocket server reuses. */
+export function setupAuth(app: Express): RequestHandler {
+  const PgSession = connectPgSimple(session);
+  const sessionMiddleware = session({
+    secret: env.sessionSecret,
     resave: false,
     saveUninitialized: false,
-    store: storage.sessionStore,
+    store: new PgSession({
+      pool,
+      // cleanUp in jobs.ts deletes expired sessions.
+      pruneSessionInterval: false,
+      errorLog: (...args: unknown[]) => logError("Session store error", args.join(" ")),
+    }),
     cookie: {
-      secure: process.env.NODE_ENV === "production",
+      httpOnly: true,
+      sameSite: "lax",
+      secure: env.cookieSecure,
       maxAge: 1000 * 60 * 60 * 24 * 7,
     },
-  };
+  });
 
-  app.set("trust proxy", 1);
-  app.use(session(sessionSettings));
+  app.use(sessionMiddleware);
   app.use(passport.initialize());
   app.use(passport.session());
 
-  passport.use(
-    new LocalStrategy(async (username, password, done) => {
-      const user = await storage.getUserByUsername(username);
-      if (!user || !(await comparePasswords(password, user.password))) {
-        return done(null, false);
-      } else {
-        return done(null, user);
+  passport.use(new LocalStrategy(async (username, password, done) => {
+    try {
+      const user = await storage.getUserByUsername(username.trim());
+      if (!user || !(await verifyPassword(password, user.password))) return done(null, false);
+      if (isLegacyHash(user.password)) {
+        await storage.setPassword(user.id, await hashPassword(password));
       }
-    }),
-  );
+      done(null, toPublicUser(user));
+    } catch (error) {
+      done(error);
+    }
+  }));
 
   passport.serializeUser((user, done) => done(null, user.id));
   passport.deserializeUser(async (id: string, done) => {
-    const user = await storage.getUser(id);
-    done(null, user);
-  });
-
-  app.post("/api/register", async (req, res, next) => {
     try {
-      const validatedData = registerSchema.parse(req.body);
-      
-      const existingUser = await storage.getUserByUsername(validatedData.username);
-      if (existingUser) {
-        return res.status(400).json({ error: "Username already exists" });
-      }
-
-      const existingEmail = await storage.getUserByEmail(validatedData.email);
-      if (existingEmail) {
-        return res.status(400).json({ error: "Email already exists" });
-      }
-
-      const user = await storage.createUser({
-        ...validatedData,
-        password: await hashPassword(validatedData.password),
-      });
-
-      req.login(user, (err) => {
-        if (err) return next(err);
-        res.status(201).json(user);
-      });
+      const user = await storage.getUser(id);
+      done(null, user ? toPublicUser(user) : false);
     } catch (error) {
-      if (error instanceof z.ZodError) {
-        return res.status(400).json({ error: error.errors[0].message });
-      }
-      return res.status(400).json({ error: "Registration failed" });
+      done(error);
     }
   });
 
-  app.post("/api/login", passport.authenticate("local"), (req, res) => {
-    res.status(200).json(req.user);
+  const attemptLimit = limiter({
+    minutes: 15,
+    max: 20,
+    onlyFailures: true,
+    message: "Too many attempts. Please wait a few minutes and try again.",
+  });
+
+  app.post("/api/register", attemptLimit, handle(async (req, res, next) => {
+    const values = registerSchema.parse(req.body);
+    if (await storage.getUserByUsername(values.username)) {
+      throw new HttpError(400, "Username already exists");
+    }
+    if (await storage.getUserByEmail(values.email)) {
+      throw new HttpError(400, "Email already exists");
+    }
+    const user = toPublicUser(await storage.createUser({
+      ...values,
+      password: await hashPassword(values.password),
+    }));
+    req.login(user, (error) => (error ? next(error) : res.status(201).json(user)));
+  }));
+
+  app.post("/api/login", attemptLimit, (req, res, next) => {
+    passport.authenticate("local", (error: unknown, user: PublicUser | false) => {
+      if (error) return next(error);
+      if (!user) return next(new HttpError(401, "Incorrect username or password"));
+      req.login(user, (loginError) => (loginError ? next(loginError) : res.json(user)));
+    })(req, res, next);
   });
 
   app.post("/api/logout", (req, res, next) => {
-    req.logout((err) => {
-      if (err) return next(err);
+    const { sessionID } = req;
+    req.logout((error) => {
+      if (error) return next(error);
+      closeSessionSockets(sessionID);
       res.sendStatus(200);
     });
   });
 
   app.get("/api/user", (req, res) => {
-    if (!req.isAuthenticated()) return res.sendStatus(401);
+    if (!req.isAuthenticated()) return res.status(401).json({ error: "Not logged in" });
     res.json(req.user);
   });
+
+  return sessionMiddleware;
 }

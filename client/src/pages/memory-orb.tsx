@@ -1,7 +1,8 @@
-import { useState, useRef } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMemo, useState, useRef } from "react";
+import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import { Layout } from "@/components/Layout";
+import { ConfirmButton } from "@/components/ConfirmButton";
 import { MemoryOrb3D } from "@/components/MemoryOrb3D";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -15,20 +16,22 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
-import { Sparkles, Plus, Star, Image as ImageIcon, FileText, X } from "lucide-react";
+import { ContentSkeleton, ErrorState } from "@/components/PageStates";
+import { compressPhoto, splitPhoto, withPhoto } from "@/lib/photos";
+import { Sparkles, Plus, Star, Image as ImageIcon, FileText, Trash2, X } from "lucide-react";
 import type { Memory } from "@shared/schema";
 import Snowfall from "react-snowfall";
 
 
 const createMemorySchema = z.object({
-  title: z.string().min(1, "Title is required"),
-  content: z.string().min(1, "Content is required"),
-  type: z.enum(["text", "photo"]).default("text"),
-  isPublic: z.boolean().default(false),
-  photoUrl: z.string().optional(),
+  title: z.string().trim().min(1, "Title is required").max(200, "Title is too long"),
+  content: z.string().trim().min(1, "Description is required").max(10_000, "Description is too long"),
+  type: z.enum(["text", "photo"]),
 });
 
 type CreateMemoryData = z.infer<typeof createMemorySchema>;
+
+const PAGE_SIZE = 12;
 
 export default function MemoryOrb() {
   const { toast } = useToast();
@@ -38,23 +41,27 @@ export default function MemoryOrb() {
   const [previewImage, setPreviewImage] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const { data: memoriesData = [], isLoading } = useQuery<Memory[]>({
+  const { data, isLoading, error, hasNextPage, fetchNextPage, isFetchingNextPage } = useInfiniteQuery({
     queryKey: ["/api/memories"],
+    queryFn: async ({ pageParam }): Promise<Memory[]> =>
+      (await apiRequest("GET", `/api/memories?limit=${PAGE_SIZE}&offset=${pageParam}`)).json(),
+    initialPageParam: 0,
+    getNextPageParam: (lastPage, pages) =>
+      lastPage.length === PAGE_SIZE ? pages.length * PAGE_SIZE : undefined,
   });
 
-  const memories = memoriesData as Memory[];
+  const memories = useMemo(() => data?.pages.flat() ?? [], [data]);
 
   const createMemoryMutation = useMutation({
     mutationFn: async (data: CreateMemoryData) => {
       const memoryContent = data.type === "photo" && previewImage 
-        ? `${data.content}\n\n[Photo: ${previewImage}]`
+        ? withPhoto(data.content, previewImage)
         : data.content;
 
       const response = await apiRequest("POST", "/api/memories", {
         title: data.title,
         content: memoryContent,
         type: data.type,
-        isPublic: data.isPublic,
         starPosition: {
           x: (Math.random() - 0.5) * 80,
           y: (Math.random() - 0.5) * 80,
@@ -74,12 +81,25 @@ export default function MemoryOrb() {
         description: "Your memory has been added to the cosmic universe!",
       });
     },
-    onError: () => {
+    onError: (error: Error) => {
       toast({
-        title: "Error",
-        description: "Failed to create memory. Please try again.",
+        title: "Memory not saved",
+        description: error.message,
         variant: "destructive",
       });
+    },
+  });
+
+  const deleteMemoryMutation = useMutation({
+    mutationFn: (id: string) => apiRequest("DELETE", `/api/memories/${id}`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/memories"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/dashboard"] });
+      setSelectedMemory(null);
+      toast({ title: "Memory deleted" });
+    },
+    onError: (error: Error) => {
+      toast({ title: "Memory not deleted", description: error.message, variant: "destructive" });
     },
   });
 
@@ -89,55 +109,34 @@ export default function MemoryOrb() {
       title: "",
       content: "",
       type: "text",
-      isPublic: false,
     },
   });
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      if (file.size > 5 * 1024 * 1024) {
-        toast({
-          title: "File too large",
-          description: "Please select an image smaller than 5MB",
-          variant: "destructive",
-        });
-        return;
-      }
-
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setPreviewImage(reader.result as string);
-      };
-      reader.readAsDataURL(file);
+    e.target.value = ""; // so the same file can be chosen again
+    if (!file) return;
+    try {
+      setPreviewImage(await compressPhoto(file));
+    } catch {
+      toast({
+        title: "Can't read that photo",
+        description: "Please choose a JPEG, PNG or WebP image.",
+        variant: "destructive",
+      });
     }
   };
 
   const onCreateMemory = (data: CreateMemoryData) => {
+    if (data.type === "photo" && !previewImage) {
+      toast({ title: "Add a photo first", description: "Or switch to a text memory.", variant: "destructive" });
+      return;
+    }
     createMemoryMutation.mutate(data);
   };
 
-  const extractPhotoFromContent = (content: string | null) => {
-    if (!content) return null;
-    const match = content.match(/\[Photo: (data:image[^\]]+)\]/);
-    return match ? match[1] : null;
-  };
-
-  const getTextContent = (content: string | null) => {
-    if (!content) return '';
-    return content.replace(/\n\n\[Photo: data:image[^\]]+\]/, '');
-  };
-
-  if (isLoading) {
-    return (
-      <Layout>
-        <div className="flex items-center justify-center min-h-screen">
-          <Snowfall color="#82C3D9"/>
-          <div className="animate-spin rounded-full h-32 w-32 border-b-2 border-primary"></div>
-        </div>
-      </Layout>
-    );
-  }
+  if (isLoading) return <Layout><ContentSkeleton /></Layout>;
+  if (error) return <Layout><ErrorState error={error} /></Layout>;
 
   return (
     <Layout>
@@ -160,13 +159,10 @@ export default function MemoryOrb() {
             transition={{ duration: 0.8 }}
           >
             <Card className="glassmorphism" data-testid="card-memory-orb">
-              <CardContent className="p-8">
-                <MemoryOrb3D
-                  memories={memories}
-                  onStarClick={(memory) => setSelectedMemory(memory)}
-                />
+              <CardContent className="relative p-4 sm:p-8">
+                <MemoryOrb3D memories={memories} onStarClick={setSelectedMemory} />
                 {memories.length === 0 && (
-                  <div className="absolute inset-0 flex items-center justify-center">
+                  <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
                     <div className="text-center">
                       <Star className="w-16 h-16 mx-auto text-muted-foreground mb-4" />
                       <p className="text-foreground text-lg font-medium mb-2">Your universe awaits</p>
@@ -200,7 +196,7 @@ export default function MemoryOrb() {
                   Add New Memory
                 </Button>
               </DialogTrigger>
-              <DialogContent className="glassmorphism border-border/50 max-w-lg" data-testid="dialog-create-memory">
+              <DialogContent className="glassmorphism border-border/50 max-w-lg" aria-describedby={undefined} data-testid="dialog-create-memory">
                 <DialogHeader>
                   <DialogTitle className="text-foreground">Create New Memory</DialogTitle>
                 </DialogHeader>
@@ -333,7 +329,7 @@ export default function MemoryOrb() {
               </DialogContent>
             </Dialog>
 
-            <Button 
+            {memories.length > 0 && <Button 
               variant="outline" 
               className="px-8 py-3 glassmorphism text-foreground border-border hover:bg-muted/50"
               onClick={() => document.getElementById('memories-grid')?.scrollIntoView({ behavior: 'smooth' })}
@@ -341,7 +337,7 @@ export default function MemoryOrb() {
             >
               <Sparkles className="w-5 h-5 mr-2" />
               View All Memories
-            </Button>
+            </Button>}
           </motion.div>
 
           {memories.length > 0 && (
@@ -353,15 +349,14 @@ export default function MemoryOrb() {
               transition={{ duration: 0.6, delay: 0.5 }}
             >
               {memories.map((memory, index) => {
-                const photoUrl = extractPhotoFromContent(memory.content);
-                const textContent = getTextContent(memory.content);
+                const { text, photo } = splitPhoto(memory.content);
 
                 return (
                   <motion.div
                     key={memory.id}
                     initial={{ opacity: 0, y: 20 }}
                     animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.4, delay: index * 0.1 }}
+                    transition={{ duration: 0.4, delay: (index % PAGE_SIZE) * 0.05 }}
                     whileHover={{ scale: 1.02 }}
                   >
                     <Card 
@@ -369,10 +364,12 @@ export default function MemoryOrb() {
                       onClick={() => setSelectedMemory(memory)}
                       data-testid={`memory-card-${index}`}
                     >
-                      {photoUrl && (
+                      {photo && (
                         <div className="w-full h-32 overflow-hidden">
                           <img 
-                            src={photoUrl} 
+                            src={photo}
+                            loading="lazy"
+                            decoding="async"
                             alt={memory.title} 
                             className="w-full h-full object-cover"
                           />
@@ -390,7 +387,7 @@ export default function MemoryOrb() {
                       </CardHeader>
                       <CardContent>
                         <p className="text-muted-foreground line-clamp-3">
-                          {textContent}
+                          {text}
                         </p>
                         <div className="mt-4 text-xs text-muted-foreground">
                           {memory.createdAt ? new Date(memory.createdAt).toLocaleDateString() : ''}
@@ -403,8 +400,21 @@ export default function MemoryOrb() {
             </motion.div>
           )}
 
+          {hasNextPage && (
+            <div className="text-center mt-8">
+              <Button
+                variant="outline"
+                onClick={() => fetchNextPage()}
+                disabled={isFetchingNextPage}
+                data-testid="button-load-more"
+              >
+                {isFetchingNextPage ? "Loading..." : "Show more memories"}
+              </Button>
+            </div>
+          )}
+
           <Dialog open={!!selectedMemory} onOpenChange={() => setSelectedMemory(null)}>
-            <DialogContent className="glassmorphism border-border/50 max-w-lg" data-testid="dialog-memory-detail">
+            <DialogContent className="glassmorphism border-border/50 max-w-lg" aria-describedby={undefined} data-testid="dialog-memory-detail">
               <DialogHeader>
                 <DialogTitle className="text-foreground flex items-center">
                   {selectedMemory?.type === "photo" ? (
@@ -416,18 +426,29 @@ export default function MemoryOrb() {
                 </DialogTitle>
               </DialogHeader>
               <div className="space-y-4">
-                {selectedMemory && extractPhotoFromContent(selectedMemory.content) && (
-                  <img 
-                    src={extractPhotoFromContent(selectedMemory.content)!} 
-                    alt={selectedMemory.title} 
-                    className="w-full rounded-lg"
+                {selectedMemory && splitPhoto(selectedMemory.content).photo && (
+                  <img
+                    src={splitPhoto(selectedMemory.content).photo!}
+                    alt={selectedMemory.title}
+                    className="w-full max-h-[50vh] object-contain rounded-lg"
                   />
                 )}
                 <p className="text-foreground whitespace-pre-wrap">
-                  {selectedMemory && getTextContent(selectedMemory.content)}
+                  {selectedMemory && splitPhoto(selectedMemory.content).text}
                 </p>
-                <div className="text-sm text-muted-foreground">
-                  Created: {selectedMemory?.createdAt && new Date(selectedMemory.createdAt).toLocaleString()}
+                <div className="flex items-center justify-between gap-4 text-sm text-muted-foreground">
+                  <span>Created: {selectedMemory?.createdAt && new Date(selectedMemory.createdAt).toLocaleString()}</span>
+                  <ConfirmButton
+                    title="Delete this memory?"
+                    description="Its star will leave your universe for good."
+                    action="Delete"
+                    onConfirm={() => selectedMemory && deleteMemoryMutation.mutate(selectedMemory.id)}
+                  >
+                    <Button variant="ghost" size="sm" className="text-destructive" data-testid="button-delete-memory">
+                      <Trash2 className="w-4 h-4 mr-2" />
+                      Delete
+                    </Button>
+                  </ConfirmButton>
                 </div>
               </div>
             </DialogContent>

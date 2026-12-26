@@ -1,31 +1,21 @@
-import { useEffect, useRef } from "react";
+import { useState } from "react";
 import { motion } from "framer-motion";
 
+const createStars = () =>
+  Array.from({ length: 50 }, () => ({
+    left: `${Math.random() * 100}%`,
+    top: `${Math.random() * 100}%`,
+    animationDelay: `${Math.random() * 2}s`,
+    animationDuration: `${2 + Math.random() * 3}s`,
+  }));
+
 export function StarField() {
-  const containerRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
-
-    // Create animated stars
-    for (let i = 0; i < 50; i++) {
-      const star = document.createElement("div");
-      star.className = "star";
-      star.style.left = Math.random() * 100 + "%";
-      star.style.top = Math.random() * 100 + "%";
-      star.style.animationDelay = Math.random() * 2 + "s";
-      star.style.animationDuration = (2 + Math.random() * 3) + "s";
-      container.appendChild(star);
-    }
-
-    return () => {
-      container.innerHTML = "";
-    };
-  }, []);
+  const [stars] = useState(createStars);
 
   return (
-    <div ref={containerRef} className="fixed inset-0 overflow-hidden pointer-events-none z-0">
+    <div aria-hidden className="fixed inset-0 overflow-hidden pointer-events-none z-0">
+      {stars.map((style, index) => <div key={index} className="star" style={style} />)}
+
       {/* Animated cosmic elements */}
       <motion.div
         className="absolute top-12 left-10 w-16 h-16 rounded-full opacity-60"

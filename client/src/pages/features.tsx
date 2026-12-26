@@ -73,43 +73,37 @@ export default function Features() {
       icon: <Video className="w-8 h-8" />,
       title: "Video Memory Sharing",
       description: "Upload and share video memories that play as holographic displays in your memory orb.",
-      status: "coming-soon",
-      timeline: "Q2 2024"
+      status: "coming-soon"
     },
     {
       icon: <Music className="w-8 h-8" />,
       title: "Cosmic Playlists",
       description: "Create shared music playlists that sync with your pet's mood and friendship activities.",
-      status: "coming-soon",
-      timeline: "Q2 2024"
+      status: "coming-soon"
     },
     {
       icon: <Calendar className="w-8 h-8" />,
       title: "Memory Calendar",
       description: "Schedule future memories and get reminded to create moments with friends.",
-      status: "in-development",
-      timeline: "Q3 2024"
+      status: "in-development"
     },
     {
       icon: <Camera className="w-8 h-8" />,
       title: "AR Memory Viewer",
       description: "View your memories in augmented reality, placing them in your real-world environment.",
-      status: "planned",
-      timeline: "Q4 2024"
+      status: "planned"
     },
     {
       icon: <Gift className="w-8 h-8" />,
       title: "Digital Gifts",
       description: "Send virtual gifts to friends that appear as special effects in their memory universe.",
-      status: "planned",
-      timeline: "2025"
+      status: "planned"
     },
     {
       icon: <MapPin className="w-8 h-8" />,
       title: "Location Memories",
       description: "Attach memories to real-world locations and discover them when you visit those places.",
-      status: "planned",
-      timeline: "2025"
+      status: "planned"
     }
   ];
 
@@ -251,11 +245,6 @@ export default function Features() {
                       <p className="text-muted-foreground mb-4">
                         {feature.description}
                       </p>
-                      <div className="flex items-center justify-between">
-                        <span className="text-sm text-primary font-medium">
-                          Expected: {feature.timeline}
-                        </span>
-                      </div>
                     </CardContent>
                   </Card>
                 </motion.div>

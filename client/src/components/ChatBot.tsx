@@ -1,13 +1,12 @@
 import { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { useMutation, useQuery } from "@tanstack/react-query";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { useMutation } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { apiRequest } from "@/lib/queryClient";
 import { useAuth } from "@/hooks/use-auth";
-import { Bot, Send, X, MessageCircle, Sparkles, Loader2 } from "lucide-react";
+import { Bot, Send, Sparkles, Loader2 } from "lucide-react";
 
 interface ChatMessage {
   id: string;
@@ -30,14 +29,14 @@ export function ChatBot() {
   ]);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
-  const { data: memoryInsights } = useQuery({
-    queryKey: ["/api/memories/insights"],
-    enabled: isOpen && !!user,
-  });
-
   const chatbotMutation = useMutation({
-    mutationFn: async ({ message, context }: { message: string; context?: string }) => {
-      const response = await apiRequest("POST", "/api/chatbot", { message, context });
+    mutationFn: async (message: string) => {
+      // The latest messages, so that follow-up questions make sense.
+      const history = messages
+        .filter((m) => m.id !== "welcome" && !m.id.endsWith("_error"))
+        .slice(-6)
+        .map((m) => ({ role: m.type, content: m.content.slice(0, 4000) }));
+      const response = await apiRequest("POST", "/api/chatbot", { message, history });
       return response.json();
     },
     onSuccess: (data) => {
@@ -49,11 +48,11 @@ export function ChatBot() {
       };
       setMessages(prev => [...prev, assistantMessage]);
     },
-    onError: () => {
+    onError: (error: Error) => {
       const errorMessage: ChatMessage = {
         id: Date.now().toString() + "_error",
         type: "assistant",
-        content: "I'm having trouble connecting to my cosmic wisdom right now. Please try again in a moment!",
+        content: error.message,
         timestamp: new Date()
       };
       setMessages(prev => [...prev, errorMessage]);
@@ -64,24 +63,20 @@ export function ChatBot() {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
-  const handleSendMessage = () => {
-    if (!message.trim() || !user) return;
+  const handleSendMessage = (text = message) => {
+    const content = text.trim();
+    if (!content || !user || chatbotMutation.isPending) return;
 
     const userMessage: ChatMessage = {
       id: Date.now().toString() + "_user",
       type: "user",
-      content: message.trim(),
+      content,
       timestamp: new Date()
     };
 
     setMessages(prev => [...prev, userMessage]);
     
-    const context = memoryInsights ? `User insights: ${JSON.stringify(memoryInsights)}` : undefined;
-    
-    chatbotMutation.mutate({ 
-      message: message.trim(),
-      context 
-    });
+    chatbotMutation.mutate(content);
     
     setMessage("");
   };
@@ -113,6 +108,7 @@ export function ChatBot() {
         <Button
           onClick={() => setIsOpen(true)}
           className="w-14 h-14 rounded-full bg-gradient-to-r from-primary to-accent hover:from-primary/90 hover:to-accent/90 shadow-lg glow-button"
+          aria-label="Open Cosmic Assistant"
           data-testid="button-open-chatbot"
         >
           <Bot className="w-6 h-6" />
@@ -122,7 +118,8 @@ export function ChatBot() {
       {/* Chat Dialog */}
       <Dialog open={isOpen} onOpenChange={setIsOpen}>
         <DialogContent 
-          className="glassmorphism border-border/50 max-w-md h-[600px] flex flex-col p-0"
+          className="glassmorphism border-border/50 max-w-md h-[600px] max-h-[90dvh] flex flex-col p-0"
+          aria-describedby={undefined}
           data-testid="dialog-chatbot"
         >
           <DialogHeader className="p-4 border-b border-border/50">
@@ -131,15 +128,6 @@ export function ChatBot() {
                 <Bot className="w-4 h-4 text-white" />
               </div>
               Cosmic Assistant
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => setIsOpen(false)}
-                className="ml-auto p-2 hover:bg-muted/50"
-                data-testid="button-close-chatbot"
-              >
-                <X className="w-4 h-4" />
-              </Button>
             </DialogTitle>
           </DialogHeader>
 
@@ -211,10 +199,7 @@ export function ChatBot() {
                     key={index}
                     variant="ghost"
                     size="sm"
-                    onClick={() => {
-                      setMessage(question);
-                      handleSendMessage();
-                    }}
+                    onClick={() => handleSendMessage(question)}
                     className="w-full text-left justify-start h-auto p-2 glassmorphism hover:bg-muted/50 text-xs"
                     data-testid={`suggested-question-${index}`}
                   >
@@ -232,14 +217,16 @@ export function ChatBot() {
               <Input
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
-                onKeyPress={handleKeyPress}
+                onKeyDown={handleKeyPress}
                 placeholder="Ask me anything about Glimmer..."
+                maxLength={1000}
                 className="flex-1 bg-input border-border text-foreground placeholder-muted-foreground"
                 disabled={chatbotMutation.isPending}
                 data-testid="input-chatbot-message"
               />
               <Button
-                onClick={handleSendMessage}
+                onClick={() => handleSendMessage()}
+                aria-label="Send"
                 disabled={!message.trim() || chatbotMutation.isPending}
                 className="bg-gradient-to-r from-primary to-accent hover:from-primary/90 hover:to-accent/90 glow-button"
                 data-testid="button-send-message"

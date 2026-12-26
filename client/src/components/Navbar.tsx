@@ -3,7 +3,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Sparkles, Menu, LogOut } from "lucide-react";
+import { Sparkles, Menu, LogOut, Settings, ShieldCheck } from "lucide-react";
 import { motion } from "framer-motion";
 import { useState } from "react";
 
@@ -21,7 +21,8 @@ export function Navbar() {
     { href: "/games", label: "Games" },
   ];
 
-  const isActive = (path: string) => location === path;
+  const isActive = (path: string) =>
+    location === path || (path !== "/" && location.startsWith(`${path}/`));
 
   return (
     <nav className="relative z-50 glassmorphism border-b border-border/50" data-testid="navbar">
@@ -43,7 +44,7 @@ export function Navbar() {
 
           {/* Desktop Navigation */}
           <div className="hidden md:flex items-center space-x-8">
-            {navLinks.map((link) => (
+            {user && navLinks.map((link) => (
               <Link key={link.href} href={link.href} data-testid={`link-${link.label.toLowerCase().replace(' ', '-')}`}>
                 <motion.span
                   className={`text-sm font-medium transition-colors cursor-pointer ${
@@ -62,21 +63,32 @@ export function Navbar() {
 
           {/* User Profile */}
           <div className="flex items-center space-x-4">
+            {!user && (
+              <Button asChild size="sm" data-testid="link-login">
+                <Link href="/auth">Log in</Link>
+              </Button>
+            )}
+
             {/* Mobile Menu Button */}
-            <Button
+            {user && <Button
               variant="ghost"
               size="sm"
               className="md:hidden"
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+              aria-label="Menu"
+              aria-expanded={mobileMenuOpen}
               data-testid="button-mobile-menu"
             >
               <Menu className="h-5 w-5" />
-            </Button>
+            </Button>}
 
             {/* User Dropdown */}
-            <DropdownMenu>
+            {user && <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <motion.div
+                <motion.button
+                  type="button"
+                  aria-label="Account menu"
+                  className="rounded-full"
                   whileHover={{ scale: 1.1 }}
                   transition={{ type: "spring", stiffness: 400, damping: 10 }}
                 >
@@ -85,12 +97,24 @@ export function Navbar() {
                       {user?.displayName?.[0] || user?.username?.[0] || "U"}
                     </AvatarFallback>
                   </Avatar>
-                </motion.div>
+                </motion.button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="glassmorphism border-border/50" data-testid="dropdown-user">
                 <DropdownMenuItem disabled className="text-muted-foreground">
                   {user?.displayName || user?.username}
                 </DropdownMenuItem>
+                <DropdownMenuItem asChild>
+                  <Link href="/account" data-testid="link-account">
+                    <Settings className="w-4 h-4 mr-2" />
+                    Account
+                  </Link>
+                </DropdownMenuItem>
+                {user.role === "admin" && <DropdownMenuItem asChild>
+                  <Link href="/admin" data-testid="link-admin">
+                    <ShieldCheck className="w-4 h-4 mr-2" />
+                    Admin
+                  </Link>
+                </DropdownMenuItem>}
                 <DropdownMenuItem asChild>
                   <Link href="/features" data-testid="link-features">
                     <Sparkles className="w-4 h-4 mr-2" />
@@ -106,12 +130,12 @@ export function Navbar() {
                   Logout
                 </DropdownMenuItem>
               </DropdownMenuContent>
-            </DropdownMenu>
+            </DropdownMenu>}
           </div>
         </div>
 
         {/* Mobile Menu */}
-        {mobileMenuOpen && (
+        {user && mobileMenuOpen && (
           <motion.div
             className="md:hidden py-4 border-t border-border/50"
             initial={{ opacity: 0, height: 0 }}

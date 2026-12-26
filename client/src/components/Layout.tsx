@@ -3,12 +3,17 @@ import { Navbar } from "./Navbar";
 import { StarField } from "./StarField";
 import { ChatBot } from "./ChatBot";
 import { motion } from "framer-motion";
+import { useAuth } from "@/hooks/use-auth";
 
 interface LayoutProps {
   children: ReactNode;
+  /** Leaves out the assistant button where it would cover the page's own controls. */
+  hideAssistant?: boolean;
 }
 
-export function Layout({ children }: LayoutProps) {
+export function Layout({ children, hideAssistant }: LayoutProps) {
+  const { user } = useAuth();
+
   return (
     <div className="min-h-screen cosmic-bg relative overflow-x-hidden">
       <StarField />
@@ -23,7 +28,7 @@ export function Layout({ children }: LayoutProps) {
         {children}
       </motion.main>
       
-      <ChatBot />
+      {user && !hideAssistant && <ChatBot />}
     </div>
   );
 }

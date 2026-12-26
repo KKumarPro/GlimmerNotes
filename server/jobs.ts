@@ -1,0 +1,22 @@
+import { log, logError } from "./log";
+import { storage } from "./storage";
+
+const HOUR_MS = 60 * 60_000;
+
+/** Deletes data that has expired, even when nobody opens the app. */
+export async function cleanUp() {
+  const [messages] = await Promise.all([
+    storage.deleteExpiredChatMessages(),
+    storage.deleteOldRequests(),
+    storage.deleteExpiredSessions(),
+  ]);
+  if (messages > 0) log("Deleted expired chat messages", { messages });
+}
+
+export function startJobs(): () => void {
+  const run = () => void cleanUp().catch((error) => logError("Cleanup failed", error));
+  run();
+  const timer = setInterval(run, HOUR_MS);
+  timer.unref();
+  return () => clearInterval(timer);
+}

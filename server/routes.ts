@@ -1,547 +1,388 @@
 import type { Express } from "express";
 import { createServer, type Server } from "http";
-import { WebSocketServer, WebSocket } from "ws";
-import { setupAuth } from "./auth";
-import { storage } from "./storage";
-import { generateChatbotResponse, generateMemoryInsight, generatePetInteraction } from "./openai";
 import { z } from "zod";
-import { insertMemorySchema, insertFriendSchema, insertChatMessageSchema, insertGameSchema } from "@shared/schema";
+import { GAME_LABELS, GAME_TYPES, type GameType } from "@shared/games";
+import type { Game, PetWithPartner, PublicUser, UserSummary } from "@shared/schema";
+import { registerAccountRoutes } from "./account";
+import { registerAdminRoutes } from "./admin";
+import { generateChatbotResponse, petReaction, withoutPhotos } from "./ai";
+import { setupAuth } from "./auth";
+import { InvalidMove, applyMove, initialState, viewGame } from "./games";
+import { HttpError, authed, handle, limiter } from "./http";
+import { idempotent } from "./idempotency";
+import { PET_ACTIONS, careFor } from "./pets";
+import { isOnline, sendTo, setupRealtime } from "./realtime";
+import { storage } from "./storage";
 
-export async function registerRoutes(app: Express): Promise<Server> {
-  setupAuth(app);
+const text = (label: string, max: number) =>
+  z.string().trim().min(1, `${label} is required`).max(max, `${label} is too long`);
 
-  const httpServer = createServer(app);
-
-  // WebSocket server for real-time features
-  const wss = new WebSocketServer({ server: httpServer, path: '/ws' });
-  const connectedUsers = new Map<string, WebSocket>();
-
-  wss.on('connection', (ws) => {
-    let userId: string | null = null;
-
-    ws.on('message', async (data) => {
-      try {
-        const rawMessage = JSON.parse(data.toString());
-        
-        // Basic schema for message type validation
-        const baseSchema = z.object({ type: z.string() });
-        const typeCheck = baseSchema.safeParse(rawMessage);
-        
-        if (!typeCheck.success) return;
-
-        const message = rawMessage;
-
-        if (message.type === 'auth') {
-          userId = message.userId;
-          if (userId) {
-            connectedUsers.set(userId, ws);
-          }
-        }
-        
-        if (message.type === 'chat') {
-          // Validate chat message payload
-          const chatPayload = z.object({
-            senderId: z.string(),
-            receiverId: z.string(),
-            content: z.string()
-          }).safeParse(message);
-
-          if (chatPayload.success) {
-            const chatMessage = await storage.createChatMessage({
-              senderId: chatPayload.data.senderId,
-              receiverId: chatPayload.data.receiverId,
-              content: chatPayload.data.content,
-              type: 'text'
-            });
-            
-            // Send to receiver if online
-            const receiverWs = connectedUsers.get(chatPayload.data.receiverId);
-            if (receiverWs && receiverWs.readyState === WebSocket.OPEN) {
-              receiverWs.send(JSON.stringify({
-                type: 'chat',
-                message: chatMessage
-              }));
-            }
-          }
-        }
-        
-        if (message.type === 'game_move') {
-          const gamePayload = z.object({
-            gameId: z.string(),
-            gameState: z.any(), // specific game state schema depends on game type
-            nextTurn: z.string()
-          }).safeParse(message);
-
-          if (gamePayload.success) {
-            const game = await storage.getGame(gamePayload.data.gameId);
-            if (game) {
-              const updatedGame = await storage.updateGame(game.id, {
-                gameState: gamePayload.data.gameState,
-                currentTurn: gamePayload.data.nextTurn
-              });
-              
-              if (updatedGame) {
-                // Notify both players
-                [game.player1Id, game.player2Id].forEach(playerId => {
-                  const playerWs = connectedUsers.get(playerId);
-                  if (playerWs && playerWs.readyState === WebSocket.OPEN) {
-                    playerWs.send(JSON.stringify({
-                      type: 'game_update',
-                      game: updatedGame
-                    }));
-                  }
-                });
-              }
-            }
-          }
-        }
-      } catch (error) {
-        console.error('WebSocket message error:', error);
-      }
-    });
-
-    ws.on('close', () => {
-      if (userId) {
-        connectedUsers.delete(userId);
-      }
-    });
-  });
-
-  // Memory routes
-  app.post("/api/memories", async (req, res) => {
-    if (!req.isAuthenticated()) return res.status(401).json({ error: "Unauthorized" });
-    
-    try {
-      const memoryData = insertMemorySchema.parse({ ...req.body, userId: req.user!.id });
-      const memory = await storage.createMemory(memoryData);
-      
-      await storage.createActivity({
-        userId: req.user!.id,
-        type: "memory_shared",
-        description: `Shared a new memory: ${memory.title}`,
-        data: { memoryId: memory.id }
-      });
-
-      res.json(memory);
-    } catch (error) {
-      res.status(400).json({ error: "Invalid memory data" });
-    }
-  });
-
-  app.get("/api/memories", async (req, res) => {
-    if (!req.isAuthenticated()) return res.status(401).json({ error: "Unauthorized" });
-    try {
-      const memories = await storage.getMemoriesByUser(req.user!.id);
-      res.json(memories);
-    } catch (error) {
-      res.status(500).json({ error: "Failed to fetch memories" });
-    }
-  });
-
-  app.get("/api/memories/insights", async (req, res) => {
-    if (!req.isAuthenticated()) return res.status(401).json({ error: "Unauthorized" });
-    try {
-      const memories = await storage.getMemoriesByUser(req.user!.id);
-      const insights = await generateMemoryInsight(memories);
-      res.json(insights);
-    } catch (error) {
-      res.status(500).json({ error: "Failed to generate insights" });
-    }
-  });
-
-  // Friends routes
-  app.get("/api/friends", async (req, res) => {
-    if (!req.isAuthenticated()) return res.status(401).json({ error: "Unauthorized" });
-    try {
-      const friendships = await storage.getFriendsByUser(req.user!.id);
-      const friendsWithDetails = await Promise.all(
-        friendships.map(async (friendship) => {
-          const friendId = friendship.userId === req.user!.id ? friendship.friendId : friendship.userId;
-          const friend = await storage.getUser(friendId);
-          return { ...friendship, friend };
-        })
-      );
-      res.json(friendsWithDetails);
-    } catch (error) {
-      res.status(500).json({ error: "Failed to fetch friends" });
-    }
-  });
-
-  
-
-  app.post("/api/friends", async (req, res) => {
-    if (!req.isAuthenticated()) return res.status(401).json({ error: "Unauthorized" });
-    
-    try {
-      // Changed to expect 'targetUser' which can be ID or Username, or prefer username
-      const { username } = z.object({ username: z.string() }).parse(req.body);
-      
-      // Resolve username to user ID
-      const friend = await storage.getUserByUsername(username);
-      if (!friend) {
-        return res.status(404).json({ error: "User not found" });
-      }
-
-      if (friend.id === req.user!.id) {
-        return res.status(400).json({ error: "Cannot add yourself" });
-      }
-      
-      // Check if already friends (storage checks both directions usually, but we ensure single check)
-      const existingFriendship = await storage.getFriendship(req.user!.id, friend.id);
-      
-      if (existingFriendship) {
-        return res.status(400).json({ error: "Friendship already exists" });
-      }
-      
-      const friendship = await storage.createFriend({
-        userId: req.user!.id,
-        friendId: friend.id,
-        status: "pending"
-      });
-      
-      res.json(friendship);
-    } catch (error) {
-      console.error('Friend request error:', error);
-      res.status(400).json({ error: "Invalid friend request" });
-    }
-  });
-
-  app.patch("/api/friends/:id", async (req, res) => {
-    if (!req.isAuthenticated()) return res.status(401).json({ error: "Unauthorized" });
-    
-    try {
-      const { status } = z.object({ status: z.string() }).parse(req.body);
-      const id = req.params.id;
-
-      // Validate that the user is actually part of this friendship before updating
-      // (This logic depends on your storage.getFriendshipById implementation, handled generically here)
-
-      const friendship = await storage.updateFriendship(id, { status });
-      
-      if (!friendship) return res.status(404).json({ error: "Friendship not found" });
-
-      if (status === "accepted") {
-        // Manually update friends count for both users
-        const u1 = await storage.getUser(friendship.userId);
-        if (u1) await storage.updateUser(u1.id, { friendsCount: (u1.friendsCount || 0) + 1 });
-        
-        const u2 = await storage.getUser(friendship.friendId);
-        if (u2) await storage.updateUser(u2.id, { friendsCount: (u2.friendsCount || 0) + 1 });
-
-        await storage.createActivity({
-          userId: req.user!.id,
-          type: "friend_added",
-          description: "Connected with a new friend",
-          data: { friendshipId: id }
-        });
-      }
-      
-      res.json(friendship);
-    } catch (error) {
-      res.status(500).json({ error: "Failed to update friendship" });
-    }
-  });
-
-  // Pet routes
-  app.get("/api/pet", async (req, res) => {
-  if (!req.isAuthenticated()) {
-    return res.status(401).json({ error: "Unauthorized" });
-  }
-
-  const pet = await storage.getPetByUser(req.user!.id);
-  if (!pet) return res.json(null);
-
-  let coCarePartner = null;
-
-  if (pet.coCarerId) {
-    const partner = await storage.getUser(pet.coCarerId);
-    if (partner) {
-      coCarePartner = {
-        id: partner.id,
-        username: partner.username,
-        displayName: partner.displayName,
-      };
-    }
-  }
-
-  res.json({
-    ...pet,
-    coCarePartner,
-  });
+const memorySchema = z.object({
+  title: text("Title", 200),
+  // Room for a compressed photo, which is embedded as a data URL.
+  content: text("Description", 2_000_000),
+  type: z.enum(["text", "photo"]),
+  starPosition: z.object({ x: z.number(), y: z.number(), z: z.number() }).nullish(),
 });
 
-  app.post("/api/pet/action", async (req, res) => {
-    if (!req.isAuthenticated()) return res.status(401).json({ error: "Unauthorized" });
-    
-    try {
-      const { action } = z.object({ action: z.string() }).parse(req.body);
-      const pet = await storage.getPetByUser(req.user!.id);
-      
-      if (!pet) return res.status(404).json({ error: "Pet not found" });
-      
-      const happiness = pet.happiness ?? 50;
-      const energy = pet.energy ?? 50;
-      const bond = pet.bond ?? 30;
-      
-      let updates: Partial<typeof pet> = {};
-      
-      switch (action) {
-        case "feed":
-          updates = { 
-            happiness: Math.min(100, happiness + 10),
-            energy: Math.min(100, energy + 15),
-            lastFed: new Date()
-          };
-          break;
-        case "play":
-          updates = { 
-            happiness: Math.min(100, happiness + 15),
-            bond: Math.min(100, bond + 5),
-            energy: Math.max(0, energy - 10),
-            lastPlayed: new Date()
-          };
-          break;
-        case "sleep":
-          updates = { 
-            energy: Math.min(100, energy + 25),
-            mood: "Rested"
-          };
-          break;
-        case "exercise":
-          updates = { 
-            happiness: Math.min(100, happiness + 8),
-            energy: Math.max(0, energy - 15),
-            bond: Math.min(100, bond + 3)
-          };
-          break;
-      }
-      
-      const updatedPet = await storage.updatePet(pet.id, updates);
-      
-      if (!updatedPet) {
-        return res.status(500).json({ error: "Failed to update pet" });
-      }
+const pageSchema = z.object({
+  limit: z.coerce.number().int().min(1).max(50).default(50),
+  offset: z.coerce.number().int().min(0).default(0),
+});
 
-      const response = await generatePetInteraction(updatedPet, action);
-      
-      await storage.createActivity({
-        userId: req.user!.id,
-        type: "pet_interaction",
-        description: `${action} your pet`,
-        data: { action, response }
-      });
-      
-      res.json({ pet: updatedPet, response });
-    } catch (error) {
-      res.status(400).json({ error: "Invalid pet action" });
-    }
-  });
+const contactSchema = z.object({
+  name: text("Name", 100),
+  email: z.string().trim().max(254).email("Please enter a valid email address"),
+  category: z.string().trim().max(50).optional(),
+  subject: z.string().trim().max(200).optional(),
+  message: text("Message", 5000),
+});
 
-  app.post("/api/pet/co-care", async (req, res) => {
-  if (!req.isAuthenticated()) {
-    return res.status(401).json({ error: "Unauthorized" });
-  }
+const usernameSchema = z.object({ username: text("Username", 30) });
 
-  const userId = req.user!.id;
-  const { friendId } = req.body; // this is actually USERNAME right now
+const nameOf = (user: UserSummary) => user.displayName || user.username;
 
-  // 1️⃣ Resolve username → user
-  const friendUser = await storage.getUserByUsername(friendId);
-  if (!friendUser) {
-    return res.status(404).json({ error: "User not found" });
-  }
+const otherPlayer = (game: Game, userId: string) =>
+  game.player1Id === userId ? game.player2Id : game.player1Id;
 
-  const friendUserId = friendUser.id;
+async function gameFor(game: Game, userId: string) {
+  const opponent = await storage.getUserSummary(otherPlayer(game, userId));
+  if (!opponent) throw new HttpError(404, "Game not found");
+  return viewGame(game, userId, opponent);
+}
 
-  // 2️⃣ Validate friendship (bidirectional)
-  const friendship = await storage.getFriendship(userId, friendUserId);
-  if (!friendship || friendship.status !== "accepted") {
-    return res.status(400).json({ error: "Not a valid friend" });
-  }
+async function petWithPartner(userId: string): Promise<PetWithPartner | null> {
+  const pet = await storage.getPet(userId);
+  if (!pet) return null;
+  // Each carer sees the other one, not themselves.
+  const partnerId = pet.coCarerId === userId ? pet.userId : pet.coCarerId;
+  const coCarePartner = partnerId ? (await storage.getUserSummary(partnerId)) ?? null : null;
+  return { ...pet, coCarePartner };
+}
 
-  // 3️⃣ Get pet (shared logic already fixed)
-  const pet = await storage.getPetByUser(userId);
-  if (!pet) {
-    return res.status(404).json({ error: "Pet not found" });
-  }
-
-  if (pet.coCarerId) {
-  const existingPartner = await storage.getUser(pet.coCarerId);
-
-  return res.status(400).json({
-    error: "Pet already has a co-care partner",
-    partner: existingPartner
-      ? {
-          id: existingPartner.id,
-          username: existingPartner.username,
-          displayName: existingPartner.displayName
-        }
-      : null
+/**
+ * What the assistant may know about a user. This goes to the AI service, so it
+ * leaves out friends' names, and memories unless the user asks about them.
+ */
+async function factsAbout(user: PublicUser, question: string): Promise<string> {
+  const [friends, pet, memoryCount, memories] = await Promise.all([
+    storage.getFriends(user.id),
+    storage.getPet(user.id),
+    storage.countMemories(user.id),
+    /insight|my memor/i.test(question) ? storage.getMemories(user.id, 5) : [],
+  ]);
+  const accepted = friends.filter((f) => f.status === "accepted");
+  return JSON.stringify({
+    dailyStreak: user.currentStreak ?? 0,
+    longestStreak: user.longestStreak ?? 0,
+    friends: accepted.length,
+    friendshipStreaks: accepted.map((f) => f.streakCount ?? 0).sort((a, b) => b - a).slice(0, 10),
+    requestsWaiting: friends.filter((f) => f.status === "pending" && f.friendId === user.id).length,
+    pet: pet && {
+      name: pet.name, level: pet.level, happiness: pet.happiness, energy: pet.energy, bond: pet.bond,
+      shared: pet.coCarerId !== null,
+    },
+    memoriesSaved: memoryCount,
+    ...(memories.length > 0 && {
+      latestMemories: memories.map((m) => ({
+        title: m.title, text: withoutPhotos(m.content).slice(0, 300), date: m.createdAt,
+      })),
+    }),
   });
 }
 
-  // 4️⃣ Assign co-care partner
-  const updatedPet = await storage.updatePet(pet.id, {
-    coCarerId: friendUserId
-  });
+export function registerRoutes(app: Express): Server {
+  const httpServer = createServer(app);
+  setupRealtime(httpServer, setupAuth(app));
+  app.use("/api", idempotent);
+  registerAccountRoutes(app);
+  registerAdminRoutes(app);
 
-  res.json({
-    pet: updatedPet,
-    message: "Co-Care Partner added. Pet is now shared."
-  });
-});
+  const petLimit = limiter({ minutes: 1, max: 30, message: "Slow down a little and try again in a minute." });
+  // One person must not use up the AI quota that everybody shares.
+  const chatbotLimits = [
+    limiter({ minutes: 1, max: 6, message: "Slow down a little and try again in a minute." }),
+    limiter({ minutes: 24 * 60, max: 40, message: "You've asked a lot today! Please come back tomorrow." }),
+  ];
+  const memoryLimit = limiter({ minutes: 60, max: 60, message: "That's a lot of memories at once. Please try again later." });
+  const contactLimit = limiter({ minutes: 60, max: 5, message: "You've sent several messages already. Please try again later." });
 
-  // Chat routes
-  app.get("/api/chat/:friendId", async (req, res) => {
-    if (!req.isAuthenticated()) return res.status(401).json({ error: "Unauthorized" });
-    
-    try {
-      const messages = await storage.getChatMessages(req.user!.id, req.params.friendId);
-      
-      // Update last interaction for streak
-      const friendship = await storage.getFriendship(req.user!.id, req.params.friendId);
-      if (friendship) {
-        const now = new Date();
-        const lastInteraction = friendship.lastInteraction ? new Date(friendship.lastInteraction) : null;
-        
-        // Increment streak if more than 1 day has passed since last interaction
-        if (!lastInteraction || (now.getTime() - lastInteraction.getTime()) > 24 * 60 * 60 * 1000) {
-          await storage.updateFriendship(friendship.id, {
-            lastInteraction: now,
-            streakCount: (friendship.streakCount || 0) + 1
-          });
-        } else {
-          await storage.updateFriendship(friendship.id, { lastInteraction: now });
-        }
-      }
-      
-      res.json(messages);
-    } catch (error) {
-      res.status(500).json({ error: "Failed to fetch chat" });
+  // ---- Memories ----
+
+  app.get("/api/memories", authed(async (req, res) => {
+    const { limit, offset } = pageSchema.parse(req.query);
+    res.json(await storage.getMemories(req.user.id, limit, offset));
+  }));
+
+  app.post("/api/memories", memoryLimit, authed(async (req, res) => {
+    const values = memorySchema.parse(req.body);
+    const memory = await storage.createMemory({ ...values, userId: req.user.id });
+    await storage.recordActivity({
+      userId: req.user.id,
+      type: "memory_shared",
+      description: `Added a new memory: ${memory.title}`,
+      data: { memoryId: memory.id },
+    });
+    res.status(201).json(memory);
+  }));
+
+  app.delete("/api/memories/:id", authed(async (req, res) => {
+    if (!(await storage.deleteMemory(req.params.id, req.user.id))) {
+      throw new HttpError(404, "Memory not found");
     }
-  });
+    res.sendStatus(204);
+  }));
 
-  app.get("/api/friends/conversations", async (req, res) => {
-    if (!req.isAuthenticated()) return res.status(401).json({ error: "Unauthorized" });
-    
-    try {
-      const friendships = await storage.getFriendsByUser(req.user!.id);
-      const acceptedFriends = friendships.filter(f => f.status === "accepted");
-      
-      // Get last message for each friend and sort by most recent
-      const conversations = await Promise.all(
-        acceptedFriends.map(async (friendship) => {
-          const messages = await storage.getChatMessages(req.user!.id, friendship.userId === req.user!.id ? friendship.friendId : friendship.userId);
-          const lastMessage = messages.sort((a, b) => {
-            const dateA = new Date(a.createdAt || 0).getTime();
-            const dateB = new Date(b.createdAt || 0).getTime();
-            return dateB - dateA;
-          })[0];
-          
-          return {
-            friendship,
-            lastMessage: lastMessage || null,
-            lastMessageTime: lastMessage?.createdAt || friendship.lastInteraction
-          };
-        })
-      );
-      
-      // Sort by last message time
-      conversations.sort((a, b) => {
-        const timeA = new Date(a.lastMessageTime || 0).getTime();
-        const timeB = new Date(b.lastMessageTime || 0).getTime();
-        return timeB - timeA;
+  // ---- Friends ----
+
+  app.get("/api/friends", authed(async (req, res) => {
+    const friends = await storage.getFriends(req.user.id);
+    res.json(friends.map((f) => ({
+      ...f,
+      online: f.status === "accepted" && isOnline(f.friend.id),
+    })));
+  }));
+
+  app.get("/api/friends/conversations", authed(async (req, res) => {
+    const conversations = await storage.getConversations(req.user.id);
+    res.json(conversations.map((c) => ({ ...c, online: isOnline(c.friend.id) })));
+  }));
+
+  app.post("/api/friends", authed(async (req, res) => {
+    const { username } = usernameSchema.parse(req.body);
+    const friend = await storage.getUserByUsername(username);
+    if (!friend) throw new HttpError(404, `No one here is called "${username}"`);
+    if (friend.id === req.user.id) throw new HttpError(400, "You can't add yourself");
+
+    const existing = await storage.getFriendship(req.user.id, friend.id);
+    if (existing?.status === "accepted") throw new HttpError(400, "You're already friends");
+    if (existing?.status === "pending") {
+      throw new HttpError(400, existing.userId === req.user.id
+        ? "You've already sent them a request"
+        : "They've already sent you a request. Accept it below!");
+    }
+    if (existing) throw new HttpError(400, "You can't send this person a request");
+
+    const friendship = await storage.createFriendRequest(req.user.id, friend.id);
+    if (!friendship) throw new HttpError(400, "There is already a request between you two");
+    sendTo(friend.id, { type: "friends", requestFrom: nameOf(req.user) });
+    res.status(201).json(friendship);
+  }));
+
+  app.patch("/api/friends/:id", authed(async (req, res) => {
+    z.object({ status: z.literal("accepted") }).parse(req.body);
+    const friendship = await storage.acceptFriendRequest(req.params.id, req.user.id);
+    if (!friendship) throw new HttpError(404, "Friend request not found");
+
+    await Promise.all([friendship.userId, friendship.friendId].map((userId) =>
+      storage[userId === req.user.id ? "recordActivity" : "logActivity"]({
+        userId,
+        type: "friend_added",
+        description: "Connected with a new friend",
+        data: { friendshipId: friendship.id },
+      })));
+    sendTo(friendship.userId, { type: "friends" });
+    res.json(friendship);
+  }));
+
+  app.delete("/api/friends/:id", authed(async (req, res) => {
+    const friendship = await storage.removeFriendship(req.params.id, req.user.id);
+    if (!friendship) throw new HttpError(404, "Friendship not found");
+    const otherId = friendship.userId === req.user.id ? friendship.friendId : friendship.userId;
+    sendTo(otherId, { type: "friends" });
+    sendTo(otherId, { type: "pet" });
+    res.sendStatus(204);
+  }));
+
+  // ---- Pet ----
+
+  app.get("/api/pet", authed(async (req, res) => {
+    res.json(await petWithPartner(req.user.id));
+  }));
+
+  app.post("/api/pet/action", petLimit, authed(async (req, res) => {
+    const { action } = z.object({ action: z.enum(PET_ACTIONS) }).parse(req.body);
+    const current = await storage.getPet(req.user.id);
+    const pet = current && await storage.updatePet(current.id, (p) => careFor(p, action));
+    if (!pet) throw new HttpError(404, "Pet not found");
+
+    const verbs = { feed: "Fed", play: "Played with", sleep: "Tucked in", exercise: "Exercised with" };
+    await storage.recordActivity({
+      userId: req.user.id,
+      type: "pet_interaction",
+      description: `${verbs[action]} ${pet.name}`,
+      data: { action },
+    });
+    if (pet.coCarerId) {
+      const partnerId = pet.coCarerId === req.user.id ? pet.userId : pet.coCarerId;
+      await storage.touchFriendStreak(req.user.id, partnerId);
+      sendTo(partnerId, { type: "pet" });
+    }
+    res.json({ pet, response: petReaction(pet, action), leveledUp: (pet.level ?? 1) > (current.level ?? 1) });
+  }));
+
+  app.post("/api/pet/co-care", authed(async (req, res) => {
+    const { username } = usernameSchema.parse(req.body);
+    const friend = await storage.getUserByUsername(username);
+    if (!friend || !(await storage.areFriends(req.user.id, friend.id))) {
+      throw new HttpError(400, "You can only share your pet with a friend");
+    }
+    const [mine, theirs] = await Promise.all([
+      storage.getPet(req.user.id),
+      storage.getPet(friend.id),
+    ]);
+    if (!mine) throw new HttpError(404, "Pet not found");
+    if (mine.coCarerId) throw new HttpError(400, "You already share a pet with someone");
+    if (theirs?.coCarerId) throw new HttpError(400, "They already share a pet with someone");
+
+    await storage.updatePet(mine.id, () => ({ coCarerId: friend.id }));
+    sendTo(friend.id, { type: "pet" });
+    res.json(await petWithPartner(req.user.id));
+  }));
+
+  app.delete("/api/pet/co-care", authed(async (req, res) => {
+    const pet = await storage.getPet(req.user.id);
+    if (!pet?.coCarerId) throw new HttpError(400, "You aren't sharing a pet");
+    const partnerId = pet.coCarerId === req.user.id ? pet.userId : pet.coCarerId;
+    await storage.updatePet(pet.id, () => ({ coCarerId: null }));
+    sendTo(partnerId, { type: "pet" });
+    res.json(await petWithPartner(req.user.id));
+  }));
+
+  // ---- Chat ----
+
+  app.get("/api/chat/:friendId", authed(async (req, res) => {
+    res.json(await storage.getChatMessages(req.user.id, req.params.friendId));
+  }));
+
+  app.post("/api/chat/:friendId", authed(async (req, res) => {
+    const { content } = z.object({ content: text("Message", 2000) }).parse(req.body);
+    const { friendId } = req.params;
+    if (!(await storage.areFriends(req.user.id, friendId))) {
+      throw new HttpError(403, "You can only message your friends");
+    }
+    const message = await storage.createChatMessage(req.user.id, friendId, content);
+    // Streaks first: browsers reload them when the event arrives.
+    await Promise.all([
+      storage.touchFriendStreak(req.user.id, friendId),
+      storage.touchUserStreak(req.user.id),
+    ]);
+    // Also sent to the sender, whose other tabs should show it.
+    sendTo(friendId, { type: "chat", message });
+    sendTo(req.user.id, { type: "chat", message });
+    res.status(201).json(message);
+  }));
+
+  // ---- Games ----
+
+  app.get("/api/games", authed(async (req, res) => {
+    const games = await storage.getActiveGames(req.user.id);
+    const opponents = await storage.getUserSummaries(games.map((game) => otherPlayer(game, req.user.id)));
+    res.json(games.map((game) => viewGame(game, req.user.id, opponents.get(otherPlayer(game, req.user.id))!)));
+  }));
+
+  app.post("/api/games", authed(async (req, res) => {
+    const { gameType, opponentId } = z.object({
+      gameType: z.enum(GAME_TYPES),
+      opponentId: z.string(),
+    }).parse(req.body);
+    if (!(await storage.areFriends(req.user.id, opponentId))) {
+      throw new HttpError(403, "You can only play with your friends");
+    }
+    const game = await storage.createGame({
+      gameType,
+      player1Id: req.user.id,
+      player2Id: opponentId,
+      gameState: initialState(gameType, req.user.id, opponentId),
+      currentTurn: gameType === "tic-tac-toe" ? req.user.id : null,
+    });
+    sendTo(opponentId, { type: "game", gameId: game.id, challenger: nameOf(req.user) });
+    res.status(201).json(await gameFor(game, req.user.id));
+  }));
+
+  /** Rejects people who are not in the game, without revealing that it exists. */
+  const requirePlayer = async (gameId: string, userId: string) => {
+    const game = await storage.getGame(gameId);
+    if (!game || (game.player1Id !== userId && game.player2Id !== userId)) {
+      throw new HttpError(404, "Game not found");
+    }
+    return game;
+  };
+
+  app.get("/api/games/:id", authed(async (req, res) => {
+    res.json(await gameFor(await requirePlayer(req.params.id, req.user.id), req.user.id));
+  }));
+
+  app.post("/api/games/:id/move", authed(async (req, res) => {
+    const { id: gameId } = await requirePlayer(req.params.id, req.user.id);
+    const game = await storage.updateGame(gameId, (g) => applyMove(g, req.user.id, req.body?.move))
+      .catch((error) => {
+        throw error instanceof InvalidMove ? new HttpError(400, error.message) : error;
       });
-      
-      res.json(conversations);
-    } catch (error) {
-      res.status(500).json({ error: "Failed to fetch conversations" });
+    if (!game) throw new HttpError(404, "Game not found");
+
+    const opponentId = otherPlayer(game, req.user.id);
+    await Promise.all([
+      storage.touchFriendStreak(req.user.id, opponentId),
+      storage.touchUserStreak(req.user.id),
+    ]);
+    if (game.status === "finished") {
+      await Promise.all([req.user.id, opponentId].map((userId) => storage.logActivity({
+        userId,
+        type: "game_played",
+        description: `${game.winnerId === userId ? "Won" : game.winnerId ? "Lost" : "Drew"} a game of ${GAME_LABELS[game.gameType as GameType]}`,
+        data: { gameId },
+      })));
     }
-  });
+    sendTo(opponentId, { type: "game", gameId });
+    res.json(await gameFor(game, req.user.id));
+  }));
 
-  // Game routes
-  app.post("/api/games", async (req, res) => {
-    if (!req.isAuthenticated()) return res.status(401).json({ error: "Unauthorized" });
-    
-    try {
-      const gameData = insertGameSchema.parse({
-        ...req.body,
-        player1Id: req.user!.id,
-        currentTurn: req.user!.id
-      });
-      
-      const game = await storage.createGame(gameData);
-      res.json(game);
-    } catch (error) {
-      res.status(400).json({ error: "Invalid game data" });
-    }
-  });
+  app.post("/api/games/:id/leave", authed(async (req, res) => {
+    const { id: gameId } = await requirePlayer(req.params.id, req.user.id);
+    const game = await storage.updateGame(gameId, (g) =>
+      g.status === "active"
+        ? { status: "abandoned", winnerId: otherPlayer(g, req.user.id), currentTurn: null }
+        : { status: g.status });
+    if (!game) throw new HttpError(404, "Game not found");
+    sendTo(otherPlayer(game, req.user.id), { type: "game", gameId });
+    res.json(await gameFor(game, req.user.id));
+  }));
 
-  app.get("/api/games", async (req, res) => {
-    if (!req.isAuthenticated()) return res.status(401).json({ error: "Unauthorized" });
-    const games = await storage.getActiveGamesByUser(req.user!.id);
-    res.json(games);
-  });
+  // ---- Dashboard, assistant and contact ----
 
-  app.get("/api/games/:id", async (req, res) => {
-    if (!req.isAuthenticated()) return res.status(401).json({ error: "Unauthorized" });
-    
-    try {
-      const game = await storage.getGame(req.params.id);
-      if (!game || (game.player1Id !== req.user!.id && game.player2Id !== req.user!.id)) {
-        return res.status(404).json({ error: "Game not found" });
-      }
-      res.json(game);
-    } catch (error) {
-      res.status(500).json({ error: "Failed to fetch game" });
-    }
-  });
+  app.get("/api/activities", authed(async (req, res) => {
+    res.json(await storage.getActivities(req.user.id, 20));
+  }));
 
-  // Activity routes
-  app.get("/api/activities", async (req, res) => {
-    if (!req.isAuthenticated()) return res.status(401).json({ error: "Unauthorized" });
-    const activities = await storage.getActivitiesByUser(req.user!.id, 20);
-    res.json(activities);
-  });
+  app.get("/api/dashboard", authed(async (req, res) => {
+    const { user } = req;
+    const [memories, friends, pet, activities] = await Promise.all([
+      storage.countMemories(user.id),
+      storage.countFriends(user.id),
+      storage.getPet(user.id),
+      storage.getActivities(user.id, 5),
+    ]);
+    res.json({ user, memories, friends, petLevel: pet?.level ?? 1, activities });
+  }));
 
-  // Chatbot routes
-  app.post("/api/chatbot", async (req, res) => {
-    if (!req.isAuthenticated()) return res.status(401).json({ error: "Unauthorized" });
-    
-    try {
-      const { message, context } = req.body;
-      const response = await generateChatbotResponse(message, context);
-      res.json({ response });
-    } catch (error) {
-      res.status(500).json({ error: "Chatbot error" });
-    }
-  });
+  app.post("/api/chatbot", chatbotLimits, authed(async (req, res) => {
+    const { message, history } = z.object({
+      message: text("Message", 1000),
+      history: z.array(z.object({
+        role: z.enum(["user", "assistant"]),
+        content: z.string().min(1).max(4000),
+      })).max(6).default([]),
+    }).parse(req.body);
+    res.json({ response: await generateChatbotResponse(message, history, await factsAbout(req.user, message)) });
+  }));
 
-  // Dashboard stats
-  app.get("/api/dashboard", async (req, res) => {
-    if (!req.isAuthenticated()) return res.status(401).json({ error: "Unauthorized" });
-    
-    try {
-      const user = req.user!;
-      const memories = await storage.getMemoriesByUser(user.id);
-      const friends = await storage.getFriendsByUser(user.id);
-      const pet = await storage.getPetByUser(user.id);
-      const activities = await storage.getActivitiesByUser(user.id, 5);
-      
-      // Sanitize user object to avoid leaking sensitive fields if any
-      const { password, ...safeUser } = user as any;
+  app.post("/api/contact", contactLimit, handle(async (req, res) => {
+    await storage.createContactMessage(contactSchema.parse(req.body));
+    res.sendStatus(201);
+  }));
 
-      res.json({
-        user: safeUser,
-        memories: memories.length,
-        friends: friends.filter(f => f.status === "accepted").length,
-        pet,
-        activities
-      });
-    } catch (error) {
-      res.status(500).json({ error: "Failed to load dashboard" });
-    }
-  });
+  app.use("/api", (_req, _res, next) => next(new HttpError(404, "Not found")));
 
   return httpServer;
 }

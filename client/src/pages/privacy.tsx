@@ -22,7 +22,7 @@ export default function Privacy() {
               Your privacy is sacred in our cosmic universe
             </p>
             <p className="text-sm text-muted-foreground mt-2">
-              Last updated: December 2024
+              Last updated: December 2026
             </p>
           </motion.div>
 
@@ -38,7 +38,7 @@ export default function Privacy() {
                 <Shield className="w-12 h-12 mx-auto text-primary mb-4" />
                 <h3 className="font-semibold text-foreground mb-2">Data Protection</h3>
                 <p className="text-sm text-muted-foreground">
-                  We use industry-standard encryption to protect your data
+                  Passwords are stored only as Argon2id hashes, which can't be turned back into your password
                 </p>
               </CardContent>
             </Card>
@@ -90,15 +90,13 @@ export default function Privacy() {
                   <div>
                     <h4 className="font-semibold text-foreground mb-2">Memories and Content</h4>
                     <p className="text-muted-foreground">
-                      Your memories, messages, and pet care data are stored securely to provide the core 
-                      functionality of Glimmer. You have full control over what you share and with whom.
+                      Glimmer stores your memories, messages, games and pet so the app can work. Only you can see your memories. Chat messages are deleted after 24 hours.
                     </p>
                   </div>
                   <div>
-                    <h4 className="font-semibold text-foreground mb-2">Usage Analytics</h4>
+                    <h4 className="font-semibold text-foreground mb-2">Technical Logs</h4>
                     <p className="text-muted-foreground">
-                      We collect anonymous usage statistics to improve the app experience. This includes 
-                      feature usage patterns and performance metrics, but never personal content.
+                      The server logs which pages are requested and how long they take, to find errors. Glimmer has no advertising or tracking tools.
                     </p>
                   </div>
                 </CardContent>
@@ -126,17 +124,15 @@ export default function Privacy() {
                     </p>
                   </div>
                   <div>
-                    <h4 className="font-semibold text-foreground mb-2">Personalization</h4>
+                    <h4 className="font-semibold text-foreground mb-2">AI Features</h4>
                     <p className="text-muted-foreground">
-                      We use your activity patterns to personalize your experience, suggest memories 
-                      to revisit, and optimize your pet's care recommendations.
+                      The assistant and your pet's reactions use the AI services Groq and Google Gemini. They receive your question, your streaks, your pet's name and stats, and, only when you ask about your memories, the text of your latest ones. Photos, chat messages and friends' names are not sent, unless you type them into a question.
                     </p>
                   </div>
                   <div>
                     <h4 className="font-semibold text-foreground mb-2">Communication</h4>
                     <p className="text-muted-foreground">
-                      We may send you important updates about the service, new features, or security 
-                      notices. You can opt out of non-essential communications.
+                      If you write to us with the contact form, we use your email address to answer you.
                     </p>
                   </div>
                 </CardContent>
@@ -166,8 +162,7 @@ export default function Privacy() {
                   <div>
                     <h4 className="font-semibold text-foreground mb-2">Service Providers</h4>
                     <p className="text-muted-foreground">
-                      We work with trusted service providers for hosting, analytics, and AI features. 
-                      These partners are bound by strict data protection agreements.
+                      Companies that host Glimmer store its data for us, and Groq and Google process what you send to the AI features. Fonts are loaded from Google Fonts.
                     </p>
                   </div>
                   <div>
@@ -197,22 +192,19 @@ export default function Privacy() {
                   <div>
                     <h4 className="font-semibold text-foreground mb-2">Access and Portability</h4>
                     <p className="text-muted-foreground">
-                      You can request a copy of all your data stored in Glimmer at any time through 
-                      your account settings.
+                      You can download a copy of your data at any time from the Account page.
                     </p>
                   </div>
                   <div>
                     <h4 className="font-semibold text-foreground mb-2">Correction and Updates</h4>
                     <p className="text-muted-foreground">
-                      You can update or correct your personal information directly through the app 
-                      or by contacting our support team.
+                      You can change your display name and password on the Account page. To change anything else, write to us with the contact form.
                     </p>
                   </div>
                   <div>
                     <h4 className="font-semibold text-foreground mb-2">Deletion</h4>
                     <p className="text-muted-foreground">
-                      You can delete your account and all associated data at any time. This action 
-                      is permanent and cannot be undone.
+                      You can delete your account on the Account page. This permanently deletes your memories, pet, friendships, messages and games. Backups and messages you sent with the contact form may be kept for longer.
                     </p>
                   </div>
                 </CardContent>

@@ -9,6 +9,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useToast } from "@/hooks/use-toast";
 import { Mail, MessageSquare, Sparkles, Send, MapPin, Clock } from "lucide-react";
 import Snowfall from "react-snowfall";
+import { Link } from "wouter";
+import { apiRequest } from "@/lib/queryClient";
 
 
 export default function Contact() {
@@ -38,13 +40,22 @@ export default function Contact() {
     }
 
     setIsSubmitting(true);
-    
-    // Simulate form submission
-    await new Promise(resolve => setTimeout(resolve, 2000));
-    
+    try {
+      await apiRequest("POST", "/api/contact", formData);
+    } catch (error) {
+      toast({
+        title: "Message not sent",
+        description: (error as Error).message,
+        variant: "destructive",
+      });
+      return;
+    } finally {
+      setIsSubmitting(false);
+    }
+
     toast({
       title: "Message Sent!",
-      description: "Thank you for reaching out. We'll get back to you within 24 hours.",
+      description: "Thank you for reaching out. We'll get back to you soon.",
     });
 
     setFormData({
@@ -54,8 +65,6 @@ export default function Contact() {
       category: "",
       message: "",
     });
-    
-    setIsSubmitting(false);
   };
 
   const contactMethods = [
@@ -115,7 +124,7 @@ export default function Contact() {
                   <form onSubmit={handleSubmit} className="space-y-6">
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       <div>
-                        <label className="text-sm font-medium text-foreground mb-2 block">
+                        <label htmlFor="contact-name" className="text-sm font-medium text-foreground mb-2 block">
                           Name *
                         </label>
                         <Input
@@ -123,11 +132,11 @@ export default function Contact() {
                           onChange={(e) => handleInputChange("name", e.target.value)}
                           placeholder="Your name"
                           className="bg-input border-border text-foreground"
-                          data-testid="input-name"
+                          id="contact-name" data-testid="input-name"
                         />
                       </div>
                       <div>
-                        <label className="text-sm font-medium text-foreground mb-2 block">
+                        <label htmlFor="contact-email" className="text-sm font-medium text-foreground mb-2 block">
                           Email *
                         </label>
                         <Input
@@ -136,17 +145,17 @@ export default function Contact() {
                           onChange={(e) => handleInputChange("email", e.target.value)}
                           placeholder="your@email.com"
                           className="bg-input border-border text-foreground"
-                          data-testid="input-email"
+                          id="contact-email" data-testid="input-email"
                         />
                       </div>
                     </div>
 
                     <div>
-                      <label className="text-sm font-medium text-foreground mb-2 block">
+                      <label htmlFor="contact-category" className="text-sm font-medium text-foreground mb-2 block">
                         Category
                       </label>
                       <Select value={formData.category} onValueChange={(value) => handleInputChange("category", value)}>
-                        <SelectTrigger className="bg-input border-border text-foreground" data-testid="select-category">
+                        <SelectTrigger className="bg-input border-border text-foreground" id="contact-category" data-testid="select-category">
                           <SelectValue placeholder="Select a category" />
                         </SelectTrigger>
                         <SelectContent className="glassmorphism border-border/50">
@@ -161,7 +170,7 @@ export default function Contact() {
                     </div>
 
                     <div>
-                      <label className="text-sm font-medium text-foreground mb-2 block">
+                      <label htmlFor="contact-subject" className="text-sm font-medium text-foreground mb-2 block">
                         Subject
                       </label>
                       <Input
@@ -169,12 +178,12 @@ export default function Contact() {
                         onChange={(e) => handleInputChange("subject", e.target.value)}
                         placeholder="Brief description of your inquiry"
                         className="bg-input border-border text-foreground"
-                        data-testid="input-subject"
+                        id="contact-subject" data-testid="input-subject"
                       />
                     </div>
 
                     <div>
-                      <label className="text-sm font-medium text-foreground mb-2 block">
+                      <label htmlFor="contact-message" className="text-sm font-medium text-foreground mb-2 block">
                         Message *
                       </label>
                       <Textarea
@@ -183,7 +192,7 @@ export default function Contact() {
                         placeholder="Tell us more about your inquiry..."
                         rows={6}
                         className="bg-input border-border text-foreground"
-                        data-testid="textarea-message"
+                        id="contact-message" data-testid="textarea-message"
                       />
                     </div>
 
@@ -293,12 +302,13 @@ export default function Contact() {
                     <p className="text-sm text-muted-foreground mb-4">
                       Many questions are answered in our comprehensive help center
                     </p>
-                    <Button 
-                      variant="outline" 
+                    <Button
+                      asChild
+                      variant="outline"
                       className="glassmorphism border-border hover:bg-muted/50"
                       data-testid="button-help-center"
                     >
-                      Visit Help Center
+                      <Link href="/help">Visit Help Center</Link>
                     </Button>
                   </CardContent>
                 </Card>

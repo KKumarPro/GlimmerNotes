@@ -55,11 +55,6 @@ export default function About() {
       year: "2024 Q3",
       title: "Virtual Pets",
       description: "Introduced cosmic companions that grow through friendship and care"
-    },
-    {
-      year: "2024 Q4",
-      title: "Growing Community",
-      description: "Reached thousands of cosmic souls creating meaningful connections"
     }
   ];
 
@@ -218,24 +213,24 @@ export default function About() {
               <Card className="glassmorphism text-center" data-testid="stat-users">
                 <CardContent className="p-6">
                   <Globe className="w-12 h-12 mx-auto text-primary mb-4" />
-                  <div className="text-2xl font-bold text-foreground mb-1">10,000+</div>
-                  <p className="text-sm text-muted-foreground">Cosmic Souls Connected</p>
+                  <div className="text-2xl font-bold text-foreground mb-1">3 games</div>
+                  <p className="text-sm text-muted-foreground">To play against your friends</p>
                 </CardContent>
               </Card>
               
               <Card className="glassmorphism text-center" data-testid="stat-memories">
                 <CardContent className="p-6">
                   <Star className="w-12 h-12 mx-auto text-accent mb-4" />
-                  <div className="text-2xl font-bold text-foreground mb-1">50,000+</div>
-                  <p className="text-sm text-muted-foreground">Memories Shared</p>
+                  <div className="text-2xl font-bold text-foreground mb-1">24 hours</div>
+                  <p className="text-sm text-muted-foreground">Until a chat message disappears</p>
                 </CardContent>
               </Card>
               
               <Card className="glassmorphism text-center" data-testid="stat-pets">
                 <CardContent className="p-6">
                   <Heart className="w-12 h-12 mx-auto text-primary mb-4" />
-                  <div className="text-2xl font-bold text-foreground mb-1">25,000+</div>
-                  <p className="text-sm text-muted-foreground">Cosmic Pets Cared For</p>
+                  <div className="text-2xl font-bold text-foreground mb-1">1 pet</div>
+                  <p className="text-sm text-muted-foreground">That you can raise together with a friend</p>
                 </CardContent>
               </Card>
             </div>

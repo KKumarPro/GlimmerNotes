@@ -24,7 +24,7 @@ const registerSchema = z.object({
   username: z.string().min(3, "Username must be at least 3 characters"),
   email: z.string().email("Please enter a valid email address"),
   displayName: z.string().min(1, "Display name is required").transform(val => val.trim()),
-  password: z.string().min(6, "Password must be at least 6 characters"),
+  password: z.string().min(8, "Password must be at least 8 characters"),
   confirmPassword: z.string().min(1, "Please confirm your password"),
 }).refine((data) => data.password === data.confirmPassword, {
   message: "Passwords don't match",
@@ -337,7 +337,7 @@ export default function AuthPage() {
               animate={{ opacity: 1 }}
               transition={{ duration: 1, delay: 0.8 }}
             >
-              Join thousands exploring the cosmic universe of memories, friendship, and love.
+              Explore the cosmic universe of memories, friendship, and love.
             </motion.p>
           </motion.div>
         </div>

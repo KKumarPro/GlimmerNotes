@@ -1,210 +1,114 @@
-import { useEffect, useRef } from "react";
+import { useRef } from "react";
 import * as THREE from "three";
 import { motion } from "framer-motion";
-
-interface Pet {
-  id: string;
-  name: string;
-  species: string;
-  level: number;
-  happiness: number;
-  energy: number;
-  bond: number;
-  mood: string;
-}
+import { Heart } from "lucide-react";
+import { useThreeScene } from "@/hooks/use-three-scene";
 
 interface VirtualPet3DProps {
-  pet: Pet;
+  name: string;
+  happiness: number;
   onPetClick: () => void;
 }
 
-export function VirtualPet3D({ pet, onPetClick }: VirtualPet3DProps) {
+function createPet() {
+  const pet = new THREE.Group();
+
+  const bodyMaterial = new THREE.MeshPhongMaterial({ transparent: true, opacity: 0.95, shininess: 60 });
+  const body = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 32), bodyMaterial);
+  body.castShadow = true;
+  pet.add(body);
+
+  const eyeMaterial = new THREE.MeshPhongMaterial({ color: 0x1e1b4b, shininess: 120 });
+  [-0.35, 0.35].forEach((x) => {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.13, 16, 16), eyeMaterial);
+    eye.position.set(x, 0.2, 0.9);
+    pet.add(eye);
+  });
+
+  const wingMaterial = new THREE.MeshPhongMaterial({
+    color: new THREE.Color().setHSL(0.9, 0.6, 0.8),
+    transparent: true,
+    opacity: 0.6,
+    side: THREE.DoubleSide,
+  });
+  const [leftWing, rightWing] = [-1, 1].map((side) => {
+    const wing = new THREE.Mesh(new THREE.CircleGeometry(0.6, 24), wingMaterial);
+    wing.scale.set(1.3, 0.8, 1);
+    wing.position.set(side * 1.3, 0.25, -0.1);
+    pet.add(wing);
+    return wing;
+  });
+
+  const sparkleGeometry = new THREE.BufferGeometry();
+  const positions = Float32Array.from({ length: 150 }, () => (Math.random() - 0.5) * 6);
+  sparkleGeometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  const sparkles = new THREE.Points(sparkleGeometry, new THREE.PointsMaterial({
+    color: 0xffffff, size: 0.06, transparent: true, opacity: 0.8,
+  }));
+
+  return { pet, bodyMaterial, leftWing, rightWing, sparkles };
+}
+
+export function VirtualPet3D({ name, happiness, onPetClick }: VirtualPet3DProps) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const sceneRef = useRef<THREE.Scene>();
-  const rendererRef = useRef<THREE.WebGLRenderer>();
-  const cameraRef = useRef<THREE.PerspectiveCamera>();
-  const petMeshRef = useRef<THREE.Group>();
+  const happinessRef = useRef(happiness);
+  happinessRef.current = happiness;
 
-  useEffect(() => {
-    if (!containerRef.current) return;
-
-    // Scene setup
-    const scene = new THREE.Scene();
-    sceneRef.current = scene;
-
-    // Camera setup
-    const camera = new THREE.PerspectiveCamera(
-      50,
-      containerRef.current.clientWidth / containerRef.current.clientHeight,
-      0.1,
-      100
-    );
-    camera.position.set(0, 2, 8);
-    camera.lookAt(0, 0, 0);
-    cameraRef.current = camera;
-
-    // Renderer setup
-    const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
-    renderer.setSize(containerRef.current.clientWidth, containerRef.current.clientHeight);
-    renderer.setClearColor(0x000000, 0);
+  const supported = useThreeScene(containerRef, ({ scene, camera, renderer }) => {
+    camera.position.set(0, 0.8, 7);
+    camera.lookAt(0, -0.4, 0);
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    containerRef.current.appendChild(renderer.domElement);
-    rendererRef.current = renderer;
 
-    // Lighting
-    const ambientLight = new THREE.AmbientLight(0x404040, 0.6);
-    scene.add(ambientLight);
+    scene.add(new THREE.AmbientLight(0xffffff, 1.2));
+    const light = new THREE.DirectionalLight(0xffffff, 2);
+    light.position.set(3, 8, 5);
+    light.castShadow = true;
+    scene.add(light);
 
-    const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
-    directionalLight.position.set(5, 10, 5);
-    directionalLight.castShadow = true;
-    scene.add(directionalLight);
-
-    // Pet model - simple cosmic fairy
-    const petGroup = new THREE.Group();
-    
-    // Main body
-    const bodyGeometry = new THREE.SphereGeometry(1, 16, 16);
-    const bodyMaterial = new THREE.MeshPhongMaterial({
-      color: new THREE.Color().setHSL(0.8, 0.6, 0.7),
-      transparent: true,
-      opacity: 0.9,
-    });
-    const body = new THREE.Mesh(bodyGeometry, bodyMaterial);
-    body.castShadow = true;
-    petGroup.add(body);
-
-    // Wings
-    const wingGeometry = new THREE.PlaneGeometry(1.5, 0.8);
-    const wingMaterial = new THREE.MeshPhongMaterial({
-      color: new THREE.Color().setHSL(0.9, 0.4, 0.8),
-      transparent: true,
-      opacity: 0.6,
-      side: THREE.DoubleSide,
-    });
-    
-    const leftWing = new THREE.Mesh(wingGeometry, wingMaterial);
-    leftWing.position.set(-1.2, 0.2, 0);
-    leftWing.rotation.z = 0.3;
-    petGroup.add(leftWing);
-    
-    const rightWing = new THREE.Mesh(wingGeometry, wingMaterial);
-    rightWing.position.set(1.2, 0.2, 0);
-    rightWing.rotation.z = -0.3;
-    petGroup.add(rightWing);
-
-    // Sparkle effects
-    const sparkleGeometry = new THREE.BufferGeometry();
-    const sparkleCount = 50;
-    const sparklePositions = new Float32Array(sparkleCount * 3);
-
-    for (let i = 0; i < sparkleCount * 3; i++) {
-      sparklePositions[i] = (Math.random() - 0.5) * 6;
-    }
-
-    sparkleGeometry.setAttribute('position', new THREE.BufferAttribute(sparklePositions, 3));
-    const sparkleMaterial = new THREE.PointsMaterial({
-      color: 0xffffff,
-      size: 0.1,
-      transparent: true,
-      opacity: 0.8,
-    });
-
-    const sparkles = new THREE.Points(sparkleGeometry, sparkleMaterial);
-    petGroup.add(sparkles);
-
-    // Floating platform
-    const platformGeometry = new THREE.CylinderGeometry(2, 2, 0.2, 16);
-    const platformMaterial = new THREE.MeshPhongMaterial({
-      color: new THREE.Color().setHSL(0.7, 0.3, 0.4),
-      transparent: true,
-      opacity: 0.7,
-    });
-    const platform = new THREE.Mesh(platformGeometry, platformMaterial);
+    const platform = new THREE.Mesh(
+      new THREE.CylinderGeometry(2, 2, 0.2, 48),
+      new THREE.MeshPhongMaterial({ color: new THREE.Color().setHSL(0.72, 0.4, 0.45), transparent: true, opacity: 0.8 }),
+    );
     platform.position.y = -2;
     platform.receiveShadow = true;
-    scene.add(platform);
 
-    scene.add(petGroup);
-    petMeshRef.current = petGroup;
+    const { pet, bodyMaterial, leftWing, rightWing, sparkles } = createPet();
+    scene.add(platform, pet, sparkles);
 
-    // Mouse interaction
-    const onMouseClick = () => {
-      onPetClick();
+    return (timeMs) => {
+      const time = timeMs * 0.001;
+      pet.position.y = Math.sin(time) * 0.3;
+      pet.rotation.y = Math.sin(time * 0.6) * 0.5;
+      const flap = Math.sin(time * 8) * 0.2;
+      leftWing.rotation.z = -0.3 - flap;
+      rightWing.rotation.z = 0.3 + flap;
+      sparkles.rotation.y = time * 0.3;
+      // From a calm blue when sad to a warm pink when happy.
+      const mood = happinessRef.current / 100;
+      bodyMaterial.color.setHSL(0.62 + mood * 0.28, 0.7, 0.6 + mood * 0.1);
     };
-
-    renderer.domElement.addEventListener('click', onMouseClick);
-
-    // Animation loop
-    const animate = () => {
-      requestAnimationFrame(animate);
-
-      if (petMeshRef.current) {
-        const time = Date.now() * 0.001;
-        
-        // Floating animation
-        petMeshRef.current.position.y = Math.sin(time) * 0.3;
-        
-        // Gentle rotation
-        petMeshRef.current.rotation.y += 0.005;
-        
-        // Wing flapping
-        const leftWing = petMeshRef.current.children[1] as THREE.Mesh;
-        const rightWing = petMeshRef.current.children[2] as THREE.Mesh;
-        
-        if (leftWing && rightWing) {
-          leftWing.rotation.z = 0.3 + Math.sin(time * 8) * 0.2;
-          rightWing.rotation.z = -0.3 - Math.sin(time * 8) * 0.2;
-        }
-        
-        // Sparkle animation
-        const sparkles = petMeshRef.current.children[3] as THREE.Points;
-        if (sparkles) {
-          sparkles.rotation.y += 0.01;
-        }
-
-        // Mood-based color changes
-        const happiness = pet.happiness / 100;
-        const body = petMeshRef.current.children[0] as THREE.Mesh;
-        if (body.material instanceof THREE.MeshPhongMaterial) {
-          body.material.color.setHSL(0.3 + happiness * 0.3, 0.6, 0.5 + happiness * 0.2);
-        }
-      }
-
-      renderer.render(scene, camera);
-    };
-
-    animate();
-
-    // Handle resize
-    const handleResize = () => {
-      if (!containerRef.current) return;
-      
-      camera.aspect = containerRef.current.clientWidth / containerRef.current.clientHeight;
-      camera.updateProjectionMatrix();
-      renderer.setSize(containerRef.current.clientWidth, containerRef.current.clientHeight);
-    };
-
-    window.addEventListener('resize', handleResize);
-
-    return () => {
-      window.removeEventListener('resize', handleResize);
-      renderer.domElement.removeEventListener('click', onMouseClick);
-      containerRef.current?.removeChild(renderer.domElement);
-      renderer.dispose();
-    };
-  }, [pet, onPetClick]);
+  });
 
   return (
-    <motion.div
-      ref={containerRef}
-      className="w-full h-80 rounded-xl overflow-hidden bg-gradient-to-br from-primary/20 to-accent/20 cursor-pointer"
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      transition={{ duration: 1 }}
+    <motion.button
+      type="button"
+      onClick={onPetClick}
+      aria-label={`Play with ${name}`}
+      className="block w-full rounded-xl cursor-pointer"
       whileHover={{ scale: 1.02 }}
       data-testid="virtual-pet-3d"
-    />
+    >
+      <div
+        ref={containerRef}
+        className="w-full h-80 rounded-xl overflow-hidden bg-gradient-to-br from-primary/20 to-accent/20"
+      >
+        {!supported && (
+          <span className="h-full flex flex-col items-center justify-center text-muted-foreground">
+            <Heart className="w-16 h-16 mb-4 text-accent" />
+            Your browser can't show {name} in 3D
+          </span>
+        )}
+      </div>
+    </motion.button>
   );
 }
