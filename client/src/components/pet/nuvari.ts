@@ -1,6 +1,6 @@
 import * as THREE from "three";
+import { paletteFor, seededRandom } from "@shared/pets";
 import { bodyMaterial, pawMaterial, petalMaterial, type Bend, type PetUniforms } from "./materials";
-import { paletteFor, seededRandom } from "./palettes";
 import { bodyGeometry, islandGeometry, petalGeometry, starGeometry } from "./shapes";
 import { eyeTexture, glowTexture, mossTexture, ringTexture, sleepTexture, sparkleTexture } from "./textures";
 

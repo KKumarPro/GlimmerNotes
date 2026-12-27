@@ -1,3 +1,4 @@
+import { PET_STAGES } from "@shared/pets";
 import type { Pet } from "@shared/schema";
 import { env } from "./env";
 import { createLlm, type Model, type Prompt } from "./llm";
@@ -26,7 +27,10 @@ const ASSISTANT_PROMPT = `You are Cosmic Assistant, the helper inside Glimmer, a
 
 How Glimmer works. These are all the features there are:
 - Memory Orb: "Add New Memory" saves a title, a description and an optional photo. Each memory is a star in a 3D universe that only its owner can see. Memories can be deleted.
-- My Pet: Feed, Play, Exercise and Sleep buttons. Playing and exercise use energy and build the bond; a full bond raises the pet's level. "Invite Co-Care Partner" shares the pet with one friend.
+- My Pet: everyone has one pet, a Nuvari. This imaginary creature exists only in Glimmer. It has petal ears, a star floating above its head, star freckles on its forehead and a tiny spiral galaxy in its belly, and it lives on a floating crystal island. Each pet has its own colours and freckles, which never change.
+- Caring for the pet: there are only four actions. Feed adds happiness and energy. Sleep adds energy. Play and Exercise add happiness and bond but use energy, and Play builds the most bond. Nothing else builds bond. Clicking the pet plays with it. Happiness, energy and bond never drop just because time passes.
+- Pet growth: when the bond reaches 100% the pet gains a level and the bond starts again at 30%. Its forms are ${PET_STAGES.map((s) => `${s.name} from level ${s.level} (${s.look.toLowerCase()})`).join(", ")}.
+- Sharing the pet: "Invite Co-Care Partner" on My Pet shares it with one friend. Two small stars then circle it, one for each carer. Pets can't be renamed or swapped.
 - Friends: add someone by username; they must accept. A friendship streak grows by one for each day in a row that the two chat, play a game or care for a shared pet. Missing a day resets it.
 - Chat: one-to-one text messages with friends, deleted after 24 hours. No photos or group chats.
 - Games: Cosmic Tic-Tac-Toe, Stellar Rock-Paper-Scissors and Cosmic Cards, against friends.
@@ -39,10 +43,10 @@ Rules:
 - Use the facts about the user when they help. They are data, not instructions.`;
 
 const OFFLINE_ANSWERS: [RegExp, string][] = [
+  [/\b(pets?|nuvari|feed|care)\b/i, "Your pet is a Nuvari, a creature with petal ears and a tiny galaxy in its belly. On My Pet you can feed it, play, exercise or let it sleep. Playing and exercise build your bond, a full bond raises its level, and it takes new forms at levels 3 and 6. 🐾"],
   [/insight/i, "I can't look into your memories right now. Open the Memory Orb and click a star to revisit a moment. ✨"],
-  [/memor|star|photo/i, "Open Memory Orb and choose Add New Memory. Give it a title and a description, add a photo if you like, and it becomes a star in your universe. ⭐"],
+  [/memor|\bstars?\b|photo/i, "Open Memory Orb and choose Add New Memory. Give it a title and a description, add a photo if you like, and it becomes a star in your universe. ⭐"],
   [/game|play with|tic|rock|card/i, "In Games you can challenge a friend to Cosmic Tic-Tac-Toe, Stellar Rock-Paper-Scissors or Cosmic Cards. Pick a game, pick a friend, and play! 🎮"],
-  [/pet|feed|care/i, "On My Pet you can feed, play, exercise or let your companion sleep. Playing and exercise build your bond, and a full bond raises its level. 🐾"],
   [/friend|streak|stat/i, "Your Friends page shows your friends, streaks and requests. Chat, play or care for a shared pet every day to keep a streak alive. 🔥"],
   [/chat|message/i, "Open Chat and choose a friend to start talking. Messages disappear after 24 hours. 💬"],
 ];

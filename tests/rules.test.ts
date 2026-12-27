@@ -5,7 +5,7 @@ import type { Game, Pet } from "@shared/schema";
 import { nextStreak, visibleStreak } from "@shared/streaks";
 import { InvalidMove, applyMove, initialState, viewGame } from "../server/games";
 import { petStage } from "@shared/pets";
-import { careFor } from "../server/pets";
+import { careFor, petFacts } from "../server/pets";
 import { hashPassword, verifyPassword } from "../server/passwords";
 
 const day = (d: number, hour = 12) => new Date(Date.UTC(2026, 0, d, hour));
@@ -85,6 +85,13 @@ test("a full bond levels the pet up", () => {
 
 test("a pet grows at levels 3 and 6", () => {
   assert.deepEqual([1, 2, 3, 5, 6, 40].map(petStage), [0, 0, 1, 1, 2, 2]);
+});
+
+test("the assistant knows what a pet looks like now and next", () => {
+  const pet = { id: "p", name: "Nova", species: "Nuvari", level: 4, coCarerId: null } as Pet;
+  const facts = petFacts(pet);
+  assert.deepEqual([facts.species, facts.form, facts.nextForm, facts.shared], ["Nuvari", "Bloom", "Radiant at level 6", false]);
+  assert.equal(petFacts({ ...pet, level: 9 }).nextForm, "none, fully grown");
 });
 
 test("passwords: Argon2id, plus the old scrypt format", async () => {

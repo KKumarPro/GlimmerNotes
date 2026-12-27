@@ -1,3 +1,4 @@
+import { paletteFor, PET_STAGES, petStage } from "@shared/pets";
 import type { Pet } from "@shared/schema";
 import type { PetAction } from "./ai";
 
@@ -35,5 +36,25 @@ export function careFor(pet: Pet, action: PetAction): Partial<Pet> {
     mood: moodFor(action, happiness, energy),
     ...(action === "feed" && { lastFed: new Date() }),
     ...(action === "play" && { lastPlayed: new Date() }),
+  };
+}
+
+/** What the assistant is told about someone's pet. */
+export function petFacts(pet: Pet) {
+  const level = pet.level ?? 1;
+  const stage = petStage(level);
+  const next = PET_STAGES[stage + 1];
+  return {
+    name: pet.name,
+    species: pet.species,
+    form: PET_STAGES[stage].name,
+    nextForm: next ? `${next.name} at level ${next.level}` : "none, fully grown",
+    colours: paletteFor(pet.id).name,
+    level,
+    happiness: pet.happiness,
+    energy: pet.energy,
+    bond: pet.bond,
+    mood: pet.mood,
+    shared: pet.coCarerId !== null,
   };
 }

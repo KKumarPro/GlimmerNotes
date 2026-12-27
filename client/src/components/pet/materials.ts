@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { Palette } from "./palettes";
+import type { Palette } from "@shared/pets";
 
 /** Values that change every frame and are shared by all of the pet's materials. */
 export interface PetUniforms {

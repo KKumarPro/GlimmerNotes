@@ -10,7 +10,7 @@ import { setupAuth } from "./auth";
 import { InvalidMove, applyMove, initialState, viewGame } from "./games";
 import { HttpError, authed, handle, limiter } from "./http";
 import { idempotent } from "./idempotency";
-import { PET_ACTIONS, careFor } from "./pets";
+import { PET_ACTIONS, careFor, petFacts } from "./pets";
 import { isOnline, sendTo, setupRealtime } from "./realtime";
 import { storage } from "./storage";
 
@@ -78,10 +78,7 @@ async function factsAbout(user: PublicUser, question: string): Promise<string> {
     friends: accepted.length,
     friendshipStreaks: accepted.map((f) => f.streakCount ?? 0).sort((a, b) => b - a).slice(0, 10),
     requestsWaiting: friends.filter((f) => f.status === "pending" && f.friendId === user.id).length,
-    pet: pet && {
-      name: pet.name, level: pet.level, happiness: pet.happiness, energy: pet.energy, bond: pet.bond,
-      shared: pet.coCarerId !== null,
-    },
+    pet: pet && petFacts(pet),
     memoriesSaved: memoryCount,
     ...(memories.length > 0 && {
       latestMemories: memories.map((m) => ({

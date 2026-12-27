@@ -12,10 +12,9 @@ import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { Heart, Zap, Users, Coffee, Gamepad2, Moon, Dumbbell, UserPlus } from "lucide-react";
 import { ContentSkeleton, ErrorState } from "@/components/PageStates";
-import { PET_STAGES, petStage } from "@shared/pets";
+import { paletteFor, PET_STAGES, petStage } from "@shared/pets";
 import type { PetWithPartner } from "@shared/schema";
 import type { PetAction } from "@/components/pet/nuvari";
-import { paletteFor } from "@/components/pet/palettes";
 import Snowfall from "react-snowfall";
 
 export default function VirtualPet() {
