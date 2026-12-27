@@ -2,8 +2,8 @@ import { FRIENDSHIP_POINTS, pointsLeftToday } from "@shared/friendship";
 import {
   type Activity, type ChatMessage, type ContactMessage, type Conversation, type Friend, type FriendWithDetails,
   type Game, type InsertActivity, type InsertGame, type InsertMemory, type InsertUser,
-  type DailyStats, type Memory, type MemoryWithAuthor, type Pet, type User, type UserSummary,
-  activities, avatars, chatMessages, contactMessages, dailyStats, friends, games, handledRequests, memories, pets,
+  type DailyStats, type EmailCode, type Memory, type MemoryWithAuthor, type Pet, type User, type UserSummary,
+  activities, avatars, chatMessages, contactMessages, dailyStats, emailCodes, friends, games, handledRequests, memories, pets,
   sessions, users,
 } from "@shared/schema";
 import { dayOf, daysBetween, nextStreak, visibleStreak } from "@shared/streaks";
@@ -86,21 +86,60 @@ class DatabaseStorage {
   }
 
   async getUserByEmail(email: string): Promise<User | undefined> {
-    const [user] = await db.select().from(users).where(eq(users.email, email));
+    const [user] = await db.select().from(users)
+      .where(eq(sql`lower(${users.email})`, email.toLowerCase()))
+      .orderBy(users.createdAt).limit(1);
     return user;
   }
 
   /** Creates the user together with the egg of their first pet. */
-  async createUser(values: InsertUser): Promise<User> {
+  async createUser(values: InsertUser, emailVerifiedAt: Date | null = null): Promise<User> {
     return db.transaction(async (tx) => {
-      const [user] = await tx.insert(users).values(values).returning();
+      const [user] = await tx.insert(users).values({ ...values, emailVerifiedAt }).returning();
       await tx.insert(pets).values({ userId: user.id, ...newEgg() });
       return user;
     });
   }
 
+  /** Codes that were sent before for this account stop working. */
   async setPassword(id: string, password: string): Promise<void> {
     await db.update(users).set({ password }).where(eq(users.id, id));
+    await db.delete(emailCodes).where(sql`${emailCodes.data}->>'userId' = ${id}`);
+  }
+
+  /** The user has shown that this address is theirs. */
+  async setVerifiedEmail(id: string, email: string): Promise<User> {
+    const [user] = await db.update(users).set({ email, emailVerifiedAt: new Date() }).where(eq(users.id, id)).returning();
+    return user;
+  }
+
+  // ---- Codes sent by email ----
+
+  /** A second code with the same id replaces the first. */
+  async saveEmailCode(values: Pick<EmailCode, "id" | "purpose" | "email" | "codeHash" | "data" | "expiresAt">): Promise<void> {
+    const fresh = { ...values, tries: 0, createdAt: new Date() };
+    await db.insert(emailCodes).values(fresh).onConflictDoUpdate({ target: emailCodes.id, set: fresh });
+  }
+
+  async getEmailCode(id: string): Promise<EmailCode | undefined> {
+    const [entry] = await db.select().from(emailCodes).where(eq(emailCodes.id, id));
+    return entry;
+  }
+
+  /** Uses up one try. Returns nothing when none are left, or the code is too old. */
+  async countCodeTry(id: string, purpose: EmailCode["purpose"], most: number): Promise<EmailCode | undefined> {
+    const [entry] = await db.update(emailCodes).set({ tries: sql`${emailCodes.tries} + 1` }).where(and(
+      eq(emailCodes.id, id), eq(emailCodes.purpose, purpose), lt(emailCodes.tries, most), gt(emailCodes.expiresAt, new Date()),
+    )).returning();
+    return entry;
+  }
+
+  async deleteEmailCode(id: string): Promise<boolean> {
+    return (await db.delete(emailCodes).where(eq(emailCodes.id, id)).returning({ id: emailCodes.id })).length > 0;
+  }
+
+  async deleteOldEmailCodes(): Promise<void> {
+    await db.delete(emailCodes).where(lt(emailCodes.expiresAt, new Date()));
   }
 
   async setDisplayName(id: string, displayName: string): Promise<User> {
@@ -128,7 +167,7 @@ class DatabaseStorage {
   }
 
   /** Logs a user out everywhere except in the given session. */
-  async deleteSessions(userId: string, exceptSessionId: string): Promise<void> {
+  async deleteSessions(userId: string, exceptSessionId = ""): Promise<void> {
     await db.delete(sessions).where(and(
       sql`${sessions.sess}->'passport'->>'user' = ${userId}`,
       ne(sessions.sid, exceptSessionId),
@@ -192,6 +231,7 @@ class DatabaseStorage {
       await tx.delete(games).where(or(eq(games.player1Id, userId), eq(games.player2Id, userId)));
       await tx.delete(handledRequests).where(eq(handledRequests.userId, userId));
       await tx.delete(sessions).where(sql`${sessions.sess}->'passport'->>'user' = ${userId}`);
+      await tx.delete(emailCodes).where(sql`${emailCodes.data}->>'userId' = ${userId}`);
       await tx.delete(users).where(eq(users.id, userId));
       return removed.map(otherId);
     });

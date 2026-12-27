@@ -4,16 +4,31 @@ import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
 import { eq } from "drizzle-orm";
 import { WebSocket } from "ws";
-import { chatMessages, contactMessages, dailyStats, friends, games, handledRequests, memories, pets, sessions, users } from "@shared/schema";
+import { chatMessages, contactMessages, dailyStats, friends, games, emailCodes, handledRequests, memories, pets, sessions, users } from "@shared/schema";
 import { addDays, dayOf } from "@shared/streaks";
 import { createApp } from "../server/app";
 import { closeDatabase, db } from "../server/db";
+import { mailServers } from "../server/email-address";
 import { cleanUp } from "../server/jobs";
+import { outbox } from "../server/mail";
+import { hashPassword } from "../server/passwords";
 import { closeAllSockets } from "../server/realtime";
+import { storage } from "../server/storage";
 
 const { server, useErrorHandler } = createApp();
 useErrorHandler();
 let base = "";
+const PASSWORD = "Blue-Teapot-58";
+
+/** Mail servers as the tests see them, without asking the internet. */
+const nothing = (code: string) => Object.assign(new Error(code), { code });
+mailServers.find = async (domain) => {
+  if (domain === "example.com") return ["mail.example.com"];
+  if (domain === "sneaky.example") return ["mx1.mailinator.com."];
+  if (domain === "null.example") return [""];
+  if (domain === "slow.example") throw nothing("ETIMEOUT");
+  throw nothing("ENOTFOUND");
+};
 
 before(async () => {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -59,13 +74,17 @@ class Browser {
 }
 
 let counter = 0;
+let passwordHash: Promise<string> | undefined;
+
+/** A user who is already confirmed. The whole way through the email has tests of its own. */
 async function signUp(prefix: string) {
   const browser = new Browser();
   const username = `${prefix}${++counter}`;
-  const res = await browser.post("/api/register", {
-    username, email: `${username}@example.com`, password: "secret123", displayName: prefix,
-  });
-  assert.equal(res.status, 201, res.text);
+  passwordHash ??= hashPassword(PASSWORD);
+  await storage.createUser(
+    { username, email: `${username}@example.com`, password: await passwordHash, displayName: prefix }, new Date());
+  const res = await browser.post("/api/login", { username, password: PASSWORD });
+  assert.equal(res.status, 200, res.text);
   browser.id = res.data.id;
   return { browser, username, res };
 }
@@ -108,16 +127,139 @@ test("accounts: sign up, log out, log in, and never leak the password hash", asy
   const bad = await browser.post("/api/login", { username, password: "nope" });
   assert.equal(bad.status, 401);
   assert.equal(bad.data.error, "Incorrect username or password");
-  const good = await browser.post("/api/login", { username, password: "secret123" });
+  const good = await browser.post("/api/login", { username, password: PASSWORD });
   assert.equal(good.status, 200);
   assert.ok(!("password" in good.data));
 });
 
+const codeFor = (email: string) => outbox.filter((mail) => mail.to === email).at(-1)!.code;
+const wrongCode = (code: string) => (code === "000000" ? "111111" : "000000");
+
+test("signing up: an account only exists after the code from the email", async () => {
+  const browser = new Browser();
+  const values = { username: "newbie", email: "Newbie@Example.com", password: PASSWORD, displayName: "New" };
+  const started = await browser.post("/api/register", values);
+  assert.equal(started.status, 202, started.text);
+  assert.deepEqual(Object.keys(started.data).sort(), ["email", "id"]);
+  assert.equal((await browser.get("/api/user")).status, 401);
+  assert.equal(await storage.getUserByUsername("newbie"), undefined);
+
+  const code = codeFor("newbie@example.com");
+  assert.match(code, /^\d{6}$/);
+  const [stored] = await db.select().from(emailCodes).where(eq(emailCodes.id, started.data.id));
+  assert.ok(!JSON.stringify(stored).includes(code) && !JSON.stringify(stored).includes(PASSWORD));
+
+  const verify = (id: string, value: string) => browser.post("/api/register/verify", { id, code: value });
+  assert.equal((await verify("someone-elses-id", code)).status, 400);
+  assert.equal((await verify(started.data.id, wrongCode(code))).status, 400);
+  // A code for signing up can't be used for a password.
+  assert.equal((await browser.post("/api/password/reset", { id: started.data.id, code, password: "Green-Kettle-93" })).status, 400);
+  assert.equal((await browser.post("/api/register/resend", { id: started.data.id })).status, 429);
+
+  const done = await verify(started.data.id, code);
+  assert.equal(done.status, 201, done.text);
+  assert.equal(done.data.email, "newbie@example.com");
+  assert.ok(done.data.emailVerifiedAt && !("password" in done.data));
+  assert.equal((await browser.get("/api/user")).data.username, "newbie");
+  assert.equal((await verify(started.data.id, code)).status, 400);
+  assert.match((await browser.post("/api/register", { ...values, username: "other" })).data.error, /already has an account/);
+  assert.equal((await new Browser().post("/api/login", { username: "NEWBIE@example.com", password: PASSWORD })).status, 200);
+});
+
+test("signing up: codes can't be guessed and get too old", async () => {
+  const browser = new Browser();
+  const start = async (username: string) =>
+    (await browser.post("/api/register", { username, email: `${username}@example.com`, password: PASSWORD, displayName: "X" })).data.id;
+  const guessed = await start("guesser");
+  const code = codeFor("guesser@example.com");
+  for (let i = 0; i < 5; i++) assert.equal((await browser.post("/api/register/verify", { id: guessed, code: wrongCode(code) })).status, 400);
+  assert.equal((await browser.post("/api/register/verify", { id: guessed, code })).status, 400);
+
+  // After a minute a new code can be sent, and only that one works.
+  await db.update(emailCodes).set({ createdAt: new Date(Date.now() - 61_000) }).where(eq(emailCodes.id, guessed));
+  assert.equal((await browser.post("/api/register/resend", { id: guessed })).status, 200);
+  assert.equal((await browser.post("/api/register/verify", { id: guessed, code: codeFor("guesser@example.com") })).status, 201);
+
+  const late = await start("latecomer");
+  await db.update(emailCodes).set({ expiresAt: new Date(Date.now() - 1000) }).where(eq(emailCodes.id, late));
+  assert.equal((await browser.post("/api/register/verify", { id: late, code: codeFor("latecomer@example.com") })).status, 400);
+  await cleanUp();
+  assert.equal((await db.select().from(emailCodes).where(eq(emailCodes.id, late))).length, 0);
+});
+
+test("signing up: fake emails and weak passwords are refused", async () => {
+  const sent = outbox.length;
+  // Each from its own browser. Refused tries count towards the limit, so there are only a few of each kind.
+  const refused = async (change: Record<string, string>, reason: RegExp) => {
+    const res = await new Browser().post("/api/register", { username: "faker", email: "faker@example.com", password: PASSWORD, displayName: "F", ...change });
+    assert.equal(res.status, 400, JSON.stringify(change));
+    assert.match(res.data.error, reason, JSON.stringify(change));
+  };
+  await refused({ email: "x@mailinator.com" }, /Temporary/);
+  await refused({ email: "x@inbox.yopmail.com" }, /Temporary/);
+  await refused({ email: "x@sneaky.example" }, /Temporary/);
+  await refused({ email: "x@null.example" }, /can't receive email/);
+  await refused({ email: "x@no-such-domain.example" }, /can't receive email/);
+  await refused({ email: "x@gmial.com" }, /Did you mean gmail.com/);
+  await refused({ email: "not-an-email" }, /valid email/);
+  await refused({ password: "12345678" }, /strong enough/);
+  await refused({ password: "Known-Leak-77" }, /data leaks/);
+  await refused({ username: "a@b.com" }, /Usernames/);
+  assert.equal(outbox.length, sent);
+  // A name server that doesn't answer keeps nobody out.
+  assert.equal((await new Browser().post("/api/register", { username: "patient", email: "p@slow.example", password: PASSWORD, displayName: "P" })).status, 202);
+});
+
+test("forgotten password: a code by email, a new password, and everyone else is logged out", async () => {
+  const { browser, username } = await signUp("forgetful");
+  const email = `${username}@example.com`;
+  const forgot = (address: string) => new Browser().post("/api/password/forgot", { email: address });
+  const sent = outbox.length;
+  const unknown = await forgot("nobody@example.com");
+  const known = await forgot(email.toUpperCase());
+  // Both answers look the same, so nobody learns who has an account.
+  assert.deepEqual([unknown.status, Object.keys(unknown.data), unknown.data.id.length], [known.status, Object.keys(known.data), known.data.id.length]);
+  while (outbox.length === sent) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(outbox.length, sent + 1);
+  const second = await forgot(email);
+  while (outbox.length === sent + 1) await new Promise((resolve) => setTimeout(resolve, 10));
+  const [code, secondCode] = outbox.slice(-2).map((mail) => mail.code);
+  assert.ok(outbox.at(-1)!.lines.join().includes(username));
+
+  const other = new Browser();
+  const reset = (id: string, code: string, password: string) => other.post("/api/password/reset", { id, code, password });
+  assert.equal((await reset(unknown.data.id, code, "Green-Kettle-93")).status, 400);
+  // A weak password doesn't use up the code.
+  assert.match((await reset(known.data.id, code, "12345678")).data.error, /strong enough/);
+  const done = await reset(known.data.id, code, "Green-Kettle-93");
+  assert.equal(done.status, 200, done.text);
+  assert.equal((await other.get("/api/user")).data.username, username);
+  assert.equal((await browser.get("/api/user")).status, 401);
+  assert.equal((await reset(known.data.id, code, "Green-Kettle-94")).status, 400);
+  // The other code that was still open is worthless now.
+  assert.equal((await reset(second.data.id, secondCode, "Green-Kettle-94")).status, 400);
+  assert.equal((await new Browser().post("/api/login", { username, password: PASSWORD })).status, 401);
+  assert.equal((await new Browser().post("/api/login", { username, password: "Green-Kettle-93" })).status, 200);
+});
+
+test("account email: changed only with the password and a code for the new address", async () => {
+  const [a, b] = [await signUp("mover"), await signUp("owner")];
+  const change = (email: string, password = PASSWORD) => a.browser.post("/api/account/email", { email, password });
+  assert.equal((await change("moved@example.com", "wrong")).status, 403);
+  assert.match((await change(`${b.username}@example.com`)).data.error, /Another account/);
+  assert.match((await change(`${a.username}@example.com`)).data.error, /already confirmed/);
+  const { data } = await change("moved@example.com");
+  const confirm = (who: Browser) => who.post("/api/account/email/verify", { id: data.id, code: codeFor("moved@example.com") });
+  assert.equal((await a.browser.get("/api/user")).data.email, `${a.username}@example.com`);
+  assert.equal((await confirm(a.browser)).data.email, "moved@example.com");
+  assert.equal((await confirm(b.browser)).status, 400);
+});
+
 test("accounts: old password hashes are upgraded at login", async () => {
   const { browser, username } = await signUp("old");
-  const legacy = `${scryptSync("secret123", "salt", 64).toString("hex")}.salt`;
+  const legacy = `${scryptSync(PASSWORD, "salt", 64).toString("hex")}.salt`;
   await db.update(users).set({ password: legacy }).where(eq(users.id, browser.id));
-  assert.equal((await new Browser().post("/api/login", { username, password: "secret123" })).status, 200);
+  assert.equal((await new Browser().post("/api/login", { username, password: PASSWORD })).status, 200);
   const [row] = await db.select().from(users).where(eq(users.id, browser.id));
   assert.match(row.password, /^\$argon2id\$/);
 });
@@ -386,22 +528,22 @@ test("other: assistant without a key, contact form, unknown routes, bad JSON", a
 test("account: change the name and password, which logs out other devices", async () => {
   const { browser, username } = await signUp("quinn");
   const other = new Browser();
-  assert.equal((await other.post("/api/login", { username, password: "secret123" })).status, 200);
+  assert.equal((await other.post("/api/login", { username, password: PASSWORD })).status, 200);
   const ws = await other.socket();
   const closed = new Promise<number>((resolve) => ws.once("close", resolve));
 
   assert.equal((await browser.send("PATCH", "/api/account", { displayName: " Q " })).data.displayName, "Q");
   const change = (currentPassword: string, newPassword: string) =>
     browser.post("/api/account/password", { currentPassword, newPassword });
-  assert.equal((await change("wrong", "new-secret-1")).status, 403);
-  assert.equal((await change("secret123", "short")).status, 400);
-  assert.equal((await change("secret123", "new-secret-1")).status, 200);
+  assert.equal((await change("wrong", "Green-Kettle-93")).status, 403);
+  assert.equal((await change(PASSWORD, "short")).status, 400);
+  assert.equal((await change(PASSWORD, "Green-Kettle-93")).status, 200);
 
   assert.equal(await closed, 4401);
   assert.equal((await other.get("/api/user")).status, 401);
   assert.equal((await browser.get("/api/user")).status, 200);
-  assert.equal((await new Browser().post("/api/login", { username, password: "secret123" })).status, 401);
-  assert.equal((await new Browser().post("/api/login", { username, password: "new-secret-1" })).status, 200);
+  assert.equal((await new Browser().post("/api/login", { username, password: PASSWORD })).status, 401);
+  assert.equal((await new Browser().post("/api/login", { username, password: "Green-Kettle-93" })).status, 200);
 });
 
 test("account: download everything, then delete it without harming friends", async () => {
@@ -422,9 +564,9 @@ test("account: download everything, then delete it without harming friends", asy
   for (const secret of ["argon2", "hands", `${b.username}@example.com`]) assert.ok(!file.text.includes(secret), secret);
 
   assert.equal((await a.browser.send("DELETE", "/api/account", { password: "wrong" })).status, 403);
-  assert.equal((await a.browser.send("DELETE", "/api/account", { password: "secret123" })).status, 204);
+  assert.equal((await a.browser.send("DELETE", "/api/account", { password: PASSWORD })).status, 204);
   assert.equal((await a.browser.get("/api/user")).status, 401);
-  assert.equal((await new Browser().post("/api/login", { username: a.username, password: "secret123" })).status, 401);
+  assert.equal((await new Browser().post("/api/login", { username: a.username, password: PASSWORD })).status, 401);
   assert.equal((await db.select().from(memories).where(eq(memories.userId, a.browser.id))).length, 0);
 
   assert.deepEqual((await b.browser.get("/api/friends")).data, []);
@@ -438,8 +580,9 @@ test("account: download everything, then delete it without harming friends", asy
 test("admin: only for the admin role, which nobody can give themselves", async () => {
   const username = "tia";
   const browser = new Browser();
-  const account = { username, email: "tia@example.com", password: "secret123", displayName: "T", role: "admin" };
-  const res = await browser.post("/api/register", account);
+  const account = { username, email: "tia@example.com", password: PASSWORD, displayName: "T", role: "admin" };
+  const started = await browser.post("/api/register", account);
+  const res = await browser.post("/api/register/verify", { id: started.data.id, code: codeFor("tia@example.com") });
   assert.equal(res.data.role, "user");
   await browser.send("PATCH", "/api/account", { displayName: "T", role: "admin" });
   assert.equal((await browser.get("/api/admin/overview")).status, 404);

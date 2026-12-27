@@ -1,7 +1,7 @@
 // Imported first by every entry point so .env is loaded before other modules
 // read process.env. Real environment variables win over .env values.
 // Tests ignore .env, so they can never write to a real database.
-const isTest = process.env.NODE_ENV === "test";
+export const isTest = process.env.NODE_ENV === "test";
 if (!isTest) {
   try {
     process.loadEnvFile();
@@ -34,4 +34,6 @@ export const env = {
   geminiApiKey: isTest ? undefined
     : process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY,
   geminiModel: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
+  brevoApiKey: isTest ? undefined : process.env.BREVO_API_KEY,
+  mailFrom: process.env.MAIL_FROM,
 };

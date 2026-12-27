@@ -2,8 +2,11 @@ import type { Express } from "express";
 import { randomBytes } from "crypto";
 import { z } from "zod";
 import { AVATARS } from "@shared/avatars";
-import { displayNameSchema, newPasswordSchema, toPublicUser } from "./auth";
+import { codeSchema, displayNameSchema, emailSchema, mailLimits, newPasswordSchema, requireStrongPassword, toPublicUser } from "./auth";
+import { checkEmailAddress, normalEmail } from "./email-address";
+import { sendCode, useCode } from "./email-codes";
 import { HttpError, authed, limiter } from "./http";
+import { canSendMail } from "./mail";
 import { hashPassword, verifyPassword } from "./passwords";
 import { closeUserSockets, sendTo } from "./realtime";
 import { storage } from "./storage";
@@ -13,6 +16,11 @@ async function requirePassword(userId: string, password: string) {
   if (!user || !(await verifyPassword(password, user.password))) {
     throw new HttpError(403, "That password isn't right");
   }
+}
+
+async function requireFreeEmail(email: string, userId: string) {
+  const owner = await storage.getUserByEmail(email);
+  if (owner && owner.id !== userId) throw new HttpError(400, "Another account already uses this email");
 }
 
 /** What a picture really is, whatever it claims to be. */
@@ -35,6 +43,27 @@ export function registerAccountRoutes(app: Express) {
   app.patch("/api/account", authed(async (req, res) => {
     const { displayName } = z.object({ displayName: displayNameSchema }).parse(req.body);
     res.json(toPublicUser(await storage.setDisplayName(req.user.id, displayName)));
+  }));
+
+  /** Sends a code to a new address, or to the present one if it was never confirmed. */
+  app.post("/api/account/email", passwordLimit, mailLimits, authed(async (req, res) => {
+    const { email, password } = z.object({ email: emailSchema, password: z.string().max(200) }).parse(req.body);
+    await requirePassword(req.user.id, password);
+    if (email === normalEmail(req.user.email) && req.user.emailVerifiedAt) {
+      throw new HttpError(400, "This address is already confirmed");
+    }
+    await checkEmailAddress(email);
+    await requireFreeEmail(email, req.user.id);
+    if (!canSendMail()) throw new HttpError(503, "We can't send emails right now. Please try again later.");
+    res.json({ id: await sendCode({ purpose: "email", email, data: { userId: req.user.id } }), email });
+  }));
+
+  app.post("/api/account/email/verify", passwordLimit, authed(async (req, res) => {
+    const { id, code } = codeSchema.parse(req.body);
+    const { email, data } = await useCode(id, "email", code);
+    if (data?.userId !== req.user.id) throw new HttpError(400, "Please start again.");
+    await requireFreeEmail(email, req.user.id);
+    res.json(toPublicUser(await storage.setVerifiedEmail(req.user.id, email)));
   }));
 
   /** Browsers send a small square picture, see lib/photos.ts. */
@@ -74,6 +103,7 @@ export function registerAccountRoutes(app: Express) {
       newPassword: newPasswordSchema,
     }).parse(req.body);
     await requirePassword(req.user.id, currentPassword);
+    await requireStrongPassword(newPassword, [req.user.username, req.user.email.split("@")[0], req.user.displayName]);
     await storage.setPassword(req.user.id, await hashPassword(newPassword));
     await storage.deleteSessions(req.user.id, req.sessionID);
     closeUserSockets(req.user.id, req.sessionID);

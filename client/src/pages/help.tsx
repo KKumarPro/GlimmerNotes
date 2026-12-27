@@ -83,6 +83,10 @@ export default function Help() {
       color: "from-primary to-accent",
       faqs: [
         {
+          question: "I forgot my password. What now?",
+          answer: "Choose 'Forgot password?' on the login page and enter your email. We'll send you a code, and with it you choose a new password. Look in your spam folder if it doesn't arrive."
+        },
+        {
           question: "How do I add friends?",
           answer: "Go to the Friends page and click 'Add Friend'. Enter their username and send a friend request. They'll need to accept it before you become friends."
         },

@@ -1,3 +1,4 @@
+import { refreshThrowawayList } from "./email-address";
 import { log, logError } from "./log";
 import { storage } from "./storage";
 
@@ -10,6 +11,7 @@ export async function cleanUp() {
     storage.deleteOldRequests(),
     storage.deleteExpiredSessions(),
     storage.deleteOldHistory(),
+    storage.deleteOldEmailCodes(),
   ]);
   if (messages > 0) log("Deleted expired chat messages", { messages });
 }
@@ -19,5 +21,11 @@ export function startJobs(): () => void {
   run();
   const timer = setInterval(run, HOUR_MS);
   timer.unref();
-  return () => clearInterval(timer);
+  void refreshThrowawayList();
+  const listTimer = setInterval(() => void refreshThrowawayList(), 24 * HOUR_MS);
+  listTimer.unref();
+  return () => {
+    clearInterval(timer);
+    clearInterval(listTimer);
+  };
 }

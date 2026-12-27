@@ -41,7 +41,8 @@ How Glimmer works. These are all the features there are:
 - Friendship score: points for a message (${FRIENDSHIP_POINTS.message}), care for a shared pet (${FRIENDSHIP_POINTS.care}), a new streak day (${FRIENDSHIP_POINTS.streak}), a shared memory (${FRIENDSHIP_POINTS.memory}) and a finished game (${FRIENDSHIP_POINTS.game}), at most ${POINTS_PER_DAY} a day. Levels: ${FRIENDSHIP_LEVELS.map((l) => `${l.name} from ${l.points}`).join(", ")}.
 - Chat: one-to-one text messages with friends, deleted 24 hours after they were sent. Each one shows how long it has left. No photos or group chats.
 - Games, all inside Glimmer: ${GAME_TYPES.map((type) => GAMES[type].label).join(", ")}. Play with a friend from afar, or choose "Two of us on this device".
-- Account (menu under the profile picture): upload or choose a profile picture, change display name or password, choose the graphics quality, download your data, delete the account.
+- Signing up needs a real email address: a 6-digit code is sent to it. Temporary addresses don't work. "Forgot password?" on the login page also sends a code. People can log in with their username or email.
+- Account (menu under the profile picture): confirm or change the email address, upload or choose a profile picture, change display name or password, choose the graphics quality, download your data, delete the account.
 - Contact page: write to the Glimmer team.
 
 Rules:

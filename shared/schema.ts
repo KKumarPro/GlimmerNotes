@@ -8,6 +8,8 @@ export const users = pgTable("users", {
   username: text("username").notNull().unique(),
   email: text("email").notNull().unique(),
   password: text("password").notNull(),
+  /** When they proved that the email address is theirs. */
+  emailVerifiedAt: timestamp("email_verified_at"),
   displayName: text("display_name"),
   role: text("role").$type<"user" | "admin">().notNull().default("user"),
   currentStreak: integer("current_streak").default(0),
@@ -161,6 +163,19 @@ export const handledRequests = pgTable("handled_requests", {
   index("handled_requests_created_idx").on(t.createdAt),
 ]);
 
+// Codes that were sent by email. A new account waits here until its address is
+// confirmed, so made-up addresses never become users.
+export const emailCodes = pgTable("email_codes", {
+  id: varchar("id").primaryKey(),
+  purpose: text("purpose").$type<"signup" | "reset" | "email">().notNull(),
+  email: text("email").notNull(),
+  codeHash: text("code_hash").notNull(),
+  data: json("data").$type<{ userId?: string; username?: string; displayName?: string; passwordHash?: string }>(),
+  tries: integer("tries").notNull().default(0),
+  expiresAt: timestamp("expires_at").notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (t) => [index("email_codes_expires_idx").on(t.expiresAt)]);
+
 // Login sessions, read and written by connect-pg-simple. It is declared here so
 // the migrations create it.
 export const sessions = pgTable("session", {
@@ -173,6 +188,7 @@ export const sessions = pgTable("session", {
 export const insertUserSchema = createInsertSchema(users).omit({
   id: true,
   role: true,
+  emailVerifiedAt: true,
   currentStreak: true,
   longestStreak: true,
   memoriesCount: true,
@@ -222,6 +238,7 @@ export type User = typeof users.$inferSelect;
 export type PublicUser = Omit<User, "password">;
 /** What other people may see about a user. */
 export type UserSummary = Pick<User, "id" | "username" | "displayName" | "avatar">;
+export type EmailCode = typeof emailCodes.$inferSelect;
 export type InsertUser = z.infer<typeof insertUserSchema>;
 export type Memory = typeof memories.$inferSelect;
 export type InsertMemory = z.infer<typeof insertMemorySchema>;

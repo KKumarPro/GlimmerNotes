@@ -53,5 +53,5 @@ jobs:
           npm start &
           curl --retry 20 --retry-delay 1 --retry-all-errors -fsS http://localhost:5000/api/health
           curl -fsS -H "Content-Type: application/json" http://localhost:5000/api/register \
-            -d '{"username":"ci-user","email":"ci@example.com","password":"ci-password","displayName":"CI"}'
+            -d '{"username":"ci-user","email":"ci-user@gmail.com","password":"Blue-Teapot-58","displayName":"CI"}'
       - run: npm run backup

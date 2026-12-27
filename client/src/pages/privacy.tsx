@@ -94,7 +94,7 @@ export default function Privacy() {
                   <div>
                     <h4 className="font-semibold text-foreground mb-2">Technical Logs</h4>
                     <p className="text-muted-foreground">
-                      Glimmer remembers your time zone and on which days you were here, for your streak and the graph on your dashboard. The server logs which pages are requested and how long they take, to find errors. Glimmer has no advertising or tracking tools.
+                      Glimmer remembers your time zone and on which days you were here, for your streak and the graph on your dashboard. The server logs which pages are requested and how long they take, to find errors. Glimmer has no advertising or tracking tools. Codes are emailed to you by the service Brevo, which gets your email address for that. To find out whether a new password is known from data leaks, a small part of its scrambled form is compared with the public list of Have I Been Pwned. The password itself never leaves Glimmer.
                     </p>
                   </div>
                 </CardContent>

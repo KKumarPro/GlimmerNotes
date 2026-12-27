@@ -49,7 +49,7 @@ export async function apiRequest(method: string, url: string, data?: unknown): P
   if (data !== undefined) headers["Content-Type"] = "application/json";
   // The server handles each key once, so a POST whose answer got lost can be
   // sent again without, say, posting a chat message twice.
-  const repeatable = method === "POST" && !/^\/api\/(login|register|logout|contact)$/.test(url);
+  const repeatable = method === "POST" && !/^\/api\/(login|register|logout|contact|password)\b/.test(url);
   if (repeatable) headers["Idempotency-Key"] = newKey();
 
   for (let attempt = 0; ; attempt++) {

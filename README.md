@@ -142,6 +142,15 @@ Everything is made by code. The only picture is `client/public/nebula.webp`, a s
 
 ---
 
+## Accounts
+
+- New accounts are created only after a 6-digit code from the email is entered (`server/email-codes.ts`). Throwaway services, typing mistakes and domains without a mail server are refused before that (`server/email-address.ts`)
+- Passwords need 10 characters of several kinds, nothing easy or personal (`shared/passwords.ts`), and must not be known from data leaks (`server/leaked-passwords.ts`)
+- "Forgot password?" sends a code too, then logs out every device
+- Emails go through [Brevo](https://www.brevo.com). Set `BREVO_API_KEY` and `MAIL_FROM`. Without them, development prints the codes in the terminal
+
+---
+
 ## Deployment
 
 ### Hosting

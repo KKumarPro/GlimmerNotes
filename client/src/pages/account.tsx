@@ -2,6 +2,10 @@ import { useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Camera, Download, Gauge, ImagePlus, KeyRound, Loader2, Trash2, UserRound } from "lucide-react";
 import { AVATARS } from "@shared/avatars";
+import { passwordProblem } from "@shared/passwords";
+import { EmailCard } from "@/components/auth/EmailCard";
+import { PasswordInput } from "@/components/auth/PasswordInput";
+import { PasswordRules } from "@/components/auth/PasswordRules";
 import { Layout } from "@/components/Layout";
 import { PersonAvatar } from "@/components/PersonAvatar";
 import { Button } from "@/components/ui/button";
@@ -25,6 +29,8 @@ export default function Account() {
   const [newPassword, setNewPassword] = useState("");
   const [deletePassword, setDeletePassword] = useState("");
   const graphics = useSyncExternalStore(onGraphicsChoice, graphicsChoice);
+
+  const about = user ? [user.username, user.email.split("@")[0], user.displayName ?? ""] : [];
 
   const onError = (error: Error) =>
     toast({ title: "That didn't work", description: error.message, variant: "destructive" });
@@ -172,6 +178,8 @@ export default function Account() {
           </CardContent>
         </Card>
 
+        {user && <EmailCard user={user} />}
+
         <Card className="glassmorphism">
           <CardHeader>
             <CardTitle className="flex items-center text-foreground"><KeyRound className="w-5 h-5 mr-2 text-accent" />Password</CardTitle>
@@ -187,11 +195,12 @@ export default function Account() {
                   value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} data-testid="input-current-password" />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="new-password">New password, at least 8 characters</Label>
-                <Input id="new-password" type="password" autoComplete="new-password" required minLength={8} maxLength={200}
+                <Label htmlFor="new-password">New password</Label>
+                <PasswordInput id="new-password" autoComplete="new-password" required maxLength={200}
                   value={newPassword} onChange={(e) => setNewPassword(e.target.value)} data-testid="input-new-password" />
+                <PasswordRules password={newPassword} about={about} />
               </div>
-              <Button type="submit" disabled={passwordMutation.isPending} data-testid="button-change-password">
+              <Button type="submit" disabled={passwordMutation.isPending || passwordProblem(newPassword, about) !== null} data-testid="button-change-password">
                 {passwordMutation.isPending && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
                 Change password
               </Button>

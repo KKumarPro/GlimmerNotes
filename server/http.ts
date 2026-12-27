@@ -32,14 +32,15 @@ export const admin = (fn: (req: AuthedRequest, res: Response) => Promise<unknown
     await fn(req, res);
   });
 
-export function limiter(options: { minutes: number; max: number; message: string; onlyFailures?: boolean }) {
+export function limiter(options: { minutes: number; max: number; message: string; onlyFailures?: boolean; onlySuccesses?: boolean; key?: (req: Request) => string }) {
   return rateLimit({
     windowMs: options.minutes * 60 * 1000,
     limit: options.max,
     standardHeaders: "draft-7",
     legacyHeaders: false,
     skipSuccessfulRequests: options.onlyFailures ?? false,
-    keyGenerator: (req) => req.user?.id ?? ipKeyGenerator(req.ip ?? ""),
+    skipFailedRequests: options.onlySuccesses ?? false,
+    keyGenerator: options.key ?? ((req) => req.user?.id ?? ipKeyGenerator(req.ip ?? "")),
     message: { error: options.message },
   });
 }

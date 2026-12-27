@@ -2,7 +2,12 @@ import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { useAuth } from "@/hooks/use-auth";
+import { passwordProblem } from "@shared/passwords";
+import { ForgotPassword } from "@/components/auth/ForgotPassword";
+import { PasswordInput } from "@/components/auth/PasswordInput";
+import { PasswordRules } from "@/components/auth/PasswordRules";
+import { VerifyEmail } from "@/components/auth/VerifyEmail";
+import { useAuth, type PendingSignup } from "@/hooks/use-auth";
 import { Redirect } from "wouter";
 import { motion } from "framer-motion";
 import { Button } from "@/components/ui/button";
@@ -15,15 +20,20 @@ import { Sparkles, Heart, Users } from "lucide-react";
 
 
 const loginSchema = z.object({
-  username: z.string().min(1, "Username is required"),
+  username: z.string().min(1, "Enter your username or email"),
   password: z.string().min(1, "Password is required"),
 });
 
+/** What must not be part of the password. */
+const aboutPerson = (values: { username: string; email: string; displayName: string }) =>
+  [values.username, values.email.split("@")[0], values.displayName];
+
 const registerSchema = z.object({
-  username: z.string().min(3, "Username must be at least 3 characters"),
-  email: z.string().email("Please enter a valid email address"),
+  username: z.string().trim().min(3, "Username must be at least 3 characters").max(30, "Username must be at most 30 characters")
+    .regex(/^[\p{L}\p{N}._-]+$/u, "Only letters, numbers, dots, dashes and _"),
+  email: z.string().trim().email("Please enter a valid email address"),
   displayName: z.string().min(1, "Display name is required").transform(val => val.trim()),
-  password: z.string().min(8, "Password must be at least 8 characters"),
+  password: z.string().max(200, "Password must be at most 200 characters"),
   confirmPassword: z.string().min(1, "Please confirm your password"),
 }).refine((data) => data.password === data.confirmPassword, {
   message: "Passwords don't match",
@@ -31,11 +41,16 @@ const registerSchema = z.object({
 }).refine((data) => data.displayName.length > 0, {
   message: "Display name cannot be empty",
   path: ["displayName"],
+}).superRefine((data, context) => {
+  const problem = passwordProblem(data.password, aboutPerson(data));
+  if (problem) context.addIssue({ code: "custom", message: problem, path: ["password"] });
 });
 
 export default function AuthPage() {
   const { user, loginMutation, registerMutation } = useAuth();
   const [activeTab, setActiveTab] = useState("login");
+  const [forgot, setForgot] = useState(false);
+  const [pending, setPending] = useState<PendingSignup | null>(null);
 
   const loginForm = useForm<z.infer<typeof loginSchema>>({
     resolver: zodResolver(loginSchema),
@@ -66,7 +81,9 @@ export default function AuthPage() {
 
   const onRegister = (values: z.infer<typeof registerSchema>) => {
     const { confirmPassword, ...userData } = values;
-    registerMutation.mutate(userData);
+    registerMutation.mutate(userData, {
+      onSuccess: (answer) => { if ("pending" in answer) setPending(answer); },
+    });
   };
 
   return (
@@ -99,7 +116,9 @@ export default function AuthPage() {
               </CardHeader>
 
               <CardContent>
-                <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full" data-testid="auth-tabs">
+                {pending ? <VerifyEmail key={pending.id} id={pending.id} email={pending.email} onBack={() => setPending(null)} />
+                : forgot ? <ForgotPassword onBack={() => setForgot(false)} />
+                : <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full" data-testid="auth-tabs">
                   <TabsList className="grid w-full grid-cols-2 glassmorphism">
                     <TabsTrigger value="login" data-testid="tab-login">Login</TabsTrigger>
                     <TabsTrigger value="register" data-testid="tab-register">Register</TabsTrigger>
@@ -113,11 +132,12 @@ export default function AuthPage() {
                           name="username"
                           render={({ field }) => (
                             <FormItem>
-                              <FormLabel>Username</FormLabel>
+                              <FormLabel>Username or email</FormLabel>
                               <FormControl>
                                 <Input 
-                                  placeholder="Enter your username" 
-                                  {...field} 
+                                  placeholder="Enter your username or email"
+                                  autoComplete="username"
+                                  {...field}
                                   className="bg-input border-border text-foreground"
                                   data-testid="input-username"
                                 />
@@ -133,11 +153,10 @@ export default function AuthPage() {
                             <FormItem>
                               <FormLabel>Password</FormLabel>
                               <FormControl>
-                                <Input 
-                                  type="password" 
-                                  placeholder="Enter your password" 
-                                  {...field} 
-                                  className="bg-input border-border text-foreground"
+                                <PasswordInput
+                                  placeholder="Enter your password"
+                                  autoComplete="current-password"
+                                  {...field}
                                   data-testid="input-password"
                                 />
                               </FormControl>
@@ -152,6 +171,9 @@ export default function AuthPage() {
                           data-testid="button-login"
                         >
                           {loginMutation.isPending ? "Logging in..." : "Login"}
+                        </Button>
+                        <Button type="button" variant="ghost" className="w-full text-muted-foreground" onClick={() => setForgot(true)} data-testid="button-forgot">
+                          Forgot password?
                         </Button>
                       </form>
                     </Form>
@@ -187,7 +209,8 @@ export default function AuthPage() {
                               <FormControl>
                                 <Input 
                                   type="email" 
-                                  placeholder="Enter your email" 
+                                  placeholder="Your real email, we'll send you a code"
+                                  autoComplete="email"
                                   {...field} 
                                   className="bg-input border-border text-foreground"
                                   data-testid="input-email"
@@ -222,14 +245,14 @@ export default function AuthPage() {
                             <FormItem>
                               <FormLabel>Password *</FormLabel>
                               <FormControl>
-                                <Input 
-                                  type="password" 
-                                  placeholder="Create a password (min 6 characters)" 
-                                  {...field} 
-                                  className="bg-input border-border text-foreground"
+                                <PasswordInput
+                                  placeholder="Create a strong password"
+                                  autoComplete="new-password"
+                                  {...field}
                                   data-testid="input-register-password"
                                 />
                               </FormControl>
+                              <PasswordRules password={field.value} about={aboutPerson(registerForm.watch())} />
                               <FormMessage />
                             </FormItem>
                           )}
@@ -241,11 +264,10 @@ export default function AuthPage() {
                             <FormItem>
                               <FormLabel>Confirm Password *</FormLabel>
                               <FormControl>
-                                <Input 
-                                  type="password" 
-                                  placeholder="Confirm your password" 
-                                  {...field} 
-                                  className="bg-input border-border text-foreground"
+                                <PasswordInput
+                                  placeholder="Confirm your password"
+                                  autoComplete="new-password"
+                                  {...field}
                                   data-testid="input-confirm-password"
                                 />
                               </FormControl>
@@ -264,7 +286,7 @@ export default function AuthPage() {
                       </form>
                     </Form>
                   </TabsContent>
-                </Tabs>
+                </Tabs>}
               </CardContent>
             </Card>
           </motion.div>

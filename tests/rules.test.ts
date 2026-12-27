@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { GAMES, GAME_TYPES, type DoodleView, type FlipView, type GameType, type KnowMeView, type RoundsView, type SecretWordView, type TicTacToeView, type TwinsView } from "@shared/games";
+import { passwordProblem } from "@shared/passwords";
 import { friendshipLevel, pointsLeftToday } from "@shared/friendship";
 import type { Game, Pet } from "@shared/schema";
 import { addDays, dayOf, nextStreak, visibleStreak } from "@shared/streaks";
@@ -283,6 +284,17 @@ test("the assistant knows what a pet looks like now and next", () => {
   assert.deepEqual([facts.species, facts.form, facts.nextForm, facts.shared], ["Nuvari", "Bloom", "Radiant at level 6", false]);
   assert.equal(petFacts({ ...pet, level: 9 }).nextForm, "none, fully grown");
   assert.match(petFacts({ ...pet, ...newEgg() }).hatches!, /96 hours/);
+});
+
+test("weak passwords are refused, strong ones are not", () => {
+  const weak = [
+    "12345678", "password", "Password@123", "Qwerty!2026x", "Aaaa-Bbbb-12", "Abcd-River-7", "Shorty-7!", "nocapitals-77!",
+    "NOSMALLS-77!", "NoNumbers-Here", "NoSymbols2Here", "4321-Bluebird!", "ILoveYou-2026",
+  ];
+  for (const password of weak) assert.ok(passwordProblem(password), password);
+  for (const password of ["Blue-Teapot-58", "चाय-Teapot-Blue7", "x9!Kd#pQ2vLm"]) assert.equal(passwordProblem(password), null, password);
+  assert.match(passwordProblem("Karan-Teapot-58", ["karan.k", "someone"])!, /name/);
+  assert.equal(passwordProblem("Blue-Teapot-58", ["Al", "ed"]), null);
 });
 
 test("passwords: Argon2id, plus the old scrypt format", async () => {

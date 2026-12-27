@@ -6,6 +6,8 @@ import { useToast } from "@/hooks/use-toast";
 
 type LoginData = Pick<InsertUser, "username" | "password">;
 
+export interface PendingSignup { id: string; email: string; pending: true }
+
 type AuthContextType = {
   user: PublicUser | null;
   isLoading: boolean;
@@ -14,7 +16,8 @@ type AuthContextType = {
   /** Null after the account is gone. */
   setUser: (user: PublicUser | null) => void;
   logoutMutation: UseMutationResult<void, Error, void>;
-  registerMutation: UseMutationResult<PublicUser, Error, InsertUser>;
+  /** Answers with the new user, or with what the code from the email belongs to. */
+  registerMutation: UseMutationResult<PublicUser | PendingSignup, Error, InsertUser>;
 };
 
 const AuthContext = createContext<AuthContextType | null>(null);
@@ -43,9 +46,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   });
 
   const registerMutation = useMutation({
-    mutationFn: async (values: InsertUser): Promise<PublicUser> =>
-      (await apiRequest("POST", "/api/register", values)).json(),
-    onSuccess: setUser,
+    mutationFn: async (values: InsertUser): Promise<PublicUser | PendingSignup> => {
+      const response = await apiRequest("POST", "/api/register", values);
+      const answer = await response.json();
+      return response.status === 202 ? { ...answer, pending: true } : answer;
+    },
+    onSuccess: (answer) => { if (!("pending" in answer)) setUser(answer); },
     onError: showError("Registration failed"),
   });
 

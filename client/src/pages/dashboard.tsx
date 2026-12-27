@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import { Link } from "wouter";
 import {
-  CheckCircle2, Circle, Gamepad2, Heart, HeartHandshake, MessageCircle, Sparkles, Star, UserPlus, Users, Zap,
+  CheckCircle2, Circle, Gamepad2, Heart, HeartHandshake, Mail, MessageCircle, Sparkles, Star, UserPlus, Users, Zap,
 } from "lucide-react";
 import type { DashboardData, DashboardDay, FriendWithDetails, PetWithPartner } from "@shared/schema";
 import { PET_STAGES, petStage } from "@shared/pets";
@@ -201,6 +201,7 @@ export default function Dashboard() {
   const possibleDays = days.filter((day) => day.status !== "before").length;
   const waiting = [
     requestsWaiting > 0 && { href: "/friends", icon: <UserPlus className="w-4 h-4" />, text: `${requestsWaiting} friend request${requestsWaiting > 1 ? "s" : ""}` },
+    user.emailVerifiedAt === null && { href: "/account#email", icon: <Mail className="w-4 h-4" />, text: "Confirm your email" },
     gamesWaiting > 0 && { href: "/games", icon: <Gamepad2 className="w-4 h-4" />, text: `${gamesWaiting} game${gamesWaiting > 1 ? "s wait" : " waits"} for you` },
   ].filter((item) => item !== false);
 
