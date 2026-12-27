@@ -2,13 +2,11 @@ import { motion } from "framer-motion";
 import { Layout } from "@/components/Layout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Shield, Eye, Lock, Database, Users, Globe } from "lucide-react";
-import Snowfall from "react-snowfall";
 
 export default function Privacy() {
   return (
     <Layout>
       <div className="py-12">
-        <Snowfall color="#82C3D9"/>
         <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
           {/* Header */}
           <motion.div
@@ -90,13 +88,13 @@ export default function Privacy() {
                   <div>
                     <h4 className="font-semibold text-foreground mb-2">Memories and Content</h4>
                     <p className="text-muted-foreground">
-                      Glimmer stores your memories, messages, games and pet so the app can work. Only you can see your memories. Chat messages are deleted after 24 hours.
+                      Glimmer stores your memories, messages, games, pet and profile picture so the app can work. Only you can see a memory, unless you share it with a friend. Your friends can see your profile picture. Chat messages are deleted 24 hours after they were sent, and finished games after a week.
                     </p>
                   </div>
                   <div>
                     <h4 className="font-semibold text-foreground mb-2">Technical Logs</h4>
                     <p className="text-muted-foreground">
-                      The server logs which pages are requested and how long they take, to find errors. Glimmer has no advertising or tracking tools.
+                      Glimmer remembers your time zone and on which days you were here, for your streak and the graph on your dashboard. The server logs which pages are requested and how long they take, to find errors. Glimmer has no advertising or tracking tools.
                     </p>
                   </div>
                 </CardContent>
@@ -126,7 +124,7 @@ export default function Privacy() {
                   <div>
                     <h4 className="font-semibold text-foreground mb-2">AI Features</h4>
                     <p className="text-muted-foreground">
-                      The assistant and your pet's reactions use the AI services Groq and Google Gemini. They receive your question, your streaks, your pet's name and stats, and, only when you ask about your memories, the text of your latest ones. Photos, chat messages and friends' names are not sent, unless you type them into a question.
+                      The assistant and your pet's reactions use the AI services Groq and Google Gemini. They receive your question, your streaks and friendship scores, your pet's name and stats, and, only when you ask about your memories, the text of your latest ones. Photos, chat messages and friends' names are not sent, unless you type them into a question.
                     </p>
                   </div>
                   <div>

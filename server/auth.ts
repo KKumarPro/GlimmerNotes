@@ -5,7 +5,7 @@ import passport from "passport";
 import { Strategy as LocalStrategy } from "passport-local";
 import { z } from "zod";
 import type { PublicUser, User as DbUser } from "@shared/schema";
-import { visibleStreak } from "@shared/streaks";
+import { dayOf, isTimezone, visibleStreak } from "@shared/streaks";
 import { pool } from "./db";
 import { env } from "./env";
 import { HttpError, handle, limiter } from "./http";
@@ -23,7 +23,7 @@ declare global {
 export function toPublicUser({ password, ...user }: DbUser): PublicUser {
   return {
     ...user,
-    currentStreak: visibleStreak(user.currentStreak ?? 0, user.lastActive, new Date()),
+    currentStreak: visibleStreak(user.currentStreak ?? 0, user.lastActive, new Date(), user.timezone),
   };
 }
 
@@ -68,6 +68,21 @@ export function setupAuth(app: Express): RequestHandler {
   app.use(sessionMiddleware);
   app.use(passport.initialize());
   app.use(passport.session());
+
+  // Whoever uses the app is online today. This runs on every request, but only
+  // the first one of a day has something to write.
+  app.use("/api", handle(async (req, _res, next) => {
+    if (req.user) {
+      const sent = req.get("X-Timezone");
+      const timezone = sent && sent.length < 64 && isTimezone(sent) ? sent : req.user.timezone;
+      const { lastActive, currentStreak } = req.user;
+      const counted = currentStreak && lastActive && timezone === req.user.timezone
+        && dayOf(lastActive, timezone) === dayOf(new Date(), timezone);
+      const updated = counted ? undefined : await storage.markOnline(req.user.id, timezone);
+      if (updated) Object.assign(req.user, toPublicUser(updated));
+    }
+    next();
+  }));
 
   passport.use(new LocalStrategy(async (username, password, done) => {
     try {

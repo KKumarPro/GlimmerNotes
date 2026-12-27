@@ -70,6 +70,7 @@ export function createApp(): { app: express.Express; server: Server; useErrorHan
   app.use("/api", limiter({ minutes: 1, max: 300, message: "Too many requests. Please wait a minute." }));
 
   app.use("/api/memories", express.json({ limit: "3mb" }));
+  app.use("/api/account/avatar", express.json({ limit: "250kb" }));
   app.use(express.json({ limit: "50kb" }));
 
   const server = registerRoutes(app);

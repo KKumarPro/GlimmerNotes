@@ -1,3 +1,10 @@
+/** An egg hatches after four days, or after three when it is kept warm. */
+export const HATCH_HOURS = 96;
+export const HATCH_HOURS_WARMED = 72;
+/** Each time it is warmed brings this day closer by some hours. */
+export const WARM_HOURS = 4;
+export const WARM_EVERY_HOURS = 8;
+
 /** How a Nuvari changes as it is cared for. A full bond raises the level. */
 export const PET_STAGES = [
   { name: "Seedling", level: 1, look: "Small petal ears and a seed star" },

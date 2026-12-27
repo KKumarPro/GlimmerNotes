@@ -1,15 +1,21 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { Download, KeyRound, Loader2, Trash2, UserRound } from "lucide-react";
+import { Camera, Download, Gauge, ImagePlus, KeyRound, Loader2, Trash2, UserRound } from "lucide-react";
+import { AVATARS } from "@shared/avatars";
 import { Layout } from "@/components/Layout";
+import { PersonAvatar } from "@/components/PersonAvatar";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ConfirmButton } from "@/components/ConfirmButton";
+import { graphicsChoice, onGraphicsChoice, QUALITIES, setGraphicsChoice, type GraphicsChoice } from "@/graphics/quality";
 import { useAuth } from "@/hooks/use-auth";
 import { useToast } from "@/hooks/use-toast";
+import { squarePhoto } from "@/lib/photos";
 import { apiRequest, queryClient, USER_KEY } from "@/lib/queryClient";
+import { cn } from "@/lib/utils";
 
 export default function Account() {
   const { user, setUser } = useAuth();
@@ -18,6 +24,7 @@ export default function Account() {
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [deletePassword, setDeletePassword] = useState("");
+  const graphics = useSyncExternalStore(onGraphicsChoice, graphicsChoice);
 
   const onError = (error: Error) =>
     toast({ title: "That didn't work", description: error.message, variant: "destructive" });
@@ -28,6 +35,28 @@ export default function Account() {
       queryClient.setQueryData(USER_KEY, updated);
       queryClient.invalidateQueries({ queryKey: ["/api/dashboard"] });
       toast({ title: "Name saved" });
+    },
+    onError,
+  });
+
+  const photoInput = useRef<HTMLInputElement>(null);
+  /** A photo, the number of a ready-made picture, or nothing for the first letter. */
+  const avatarMutation = useMutation({
+    mutationFn: async (picture: { photo?: File; preset?: number }) => {
+      const body = picture.photo
+        ? {
+            photo: await squarePhoto(picture.photo).catch(() => {
+              throw new Error("Can't read that photo. Please choose a JPEG, PNG or WebP picture.");
+            }),
+          }
+        : { preset: picture.preset };
+      return (await apiRequest("PUT", "/api/account/avatar", body)).json();
+    },
+    onSuccess: (updated) => {
+      queryClient.setQueryData(USER_KEY, updated);
+      queryClient.invalidateQueries({ queryKey: ["/api/dashboard"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/memories"] });
+      toast({ title: "Looking good! ✨", description: "Your friends see your new picture too." });
     },
     onError,
   });
@@ -77,6 +106,56 @@ export default function Account() {
           <p className="text-muted-foreground break-words">@{user?.username} · {user?.email}</p>
         </div>
 
+        {user && <Card className="glassmorphism" data-testid="card-avatar">
+          <CardHeader>
+            <CardTitle className="flex items-center text-foreground"><Camera className="w-5 h-5 mr-2 text-accent" />Profile picture</CardTitle>
+            <CardDescription>Use a photo of yours, or choose one of these.</CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col sm:flex-row items-center gap-6">
+            <div className="flex flex-col items-center gap-3">
+              <PersonAvatar person={user} className="w-24 h-24 text-4xl" />
+              <input
+                ref={photoInput}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(event) => {
+                  const photo = event.target.files?.[0];
+                  event.target.value = ""; // so the same file can be chosen again
+                  if (photo) avatarMutation.mutate({ photo });
+                }}
+                data-testid="input-avatar-photo"
+              />
+              <Button size="sm" onClick={() => photoInput.current?.click()} disabled={avatarMutation.isPending} data-testid="button-upload-avatar">
+                {avatarMutation.isPending ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <ImagePlus className="w-4 h-4 mr-2" />}
+                Upload photo
+              </Button>
+              {user.avatar && (
+                <Button size="sm" variant="ghost" className="text-muted-foreground" onClick={() => avatarMutation.mutate({})}
+                  disabled={avatarMutation.isPending} data-testid="button-remove-avatar">
+                  Remove
+                </Button>
+              )}
+            </div>
+            <div className="grid grid-cols-4 sm:grid-cols-6 gap-3 flex-1">
+              {AVATARS.map(({ emoji }, i) => (
+                <button
+                  key={emoji}
+                  type="button"
+                  aria-label={`Picture ${i + 1}: ${emoji}`}
+                  aria-pressed={user.avatar === `preset:${i}`}
+                  disabled={avatarMutation.isPending}
+                  onClick={() => avatarMutation.mutate({ preset: i })}
+                  className={cn("rounded-full transition-transform hover:scale-110", user.avatar === `preset:${i}` && "ring-2 ring-white")}
+                  data-testid={`avatar-preset-${i}`}
+                >
+                  <PersonAvatar person={{ ...user, avatar: `preset:${i}` }} className="w-12 h-12" />
+                </button>
+              ))}
+            </div>
+          </CardContent>
+        </Card>}
+
         <Card className="glassmorphism">
           <CardHeader>
             <CardTitle className="flex items-center text-foreground"><UserRound className="w-5 h-5 mr-2 text-primary" />Display name</CardTitle>
@@ -117,6 +196,27 @@ export default function Account() {
                 Change password
               </Button>
             </form>
+          </CardContent>
+        </Card>
+
+        <Card className="glassmorphism">
+          <CardHeader>
+            <CardTitle className="flex items-center text-foreground"><Gauge className="w-5 h-5 mr-2 text-accent" />Graphics</CardTitle>
+            <CardDescription>For the 3D scenes on this device. Automatic picks the best that runs smoothly.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Select
+              value={String(graphics)}
+              onValueChange={(value) => setGraphicsChoice(value === "auto" ? "auto" : (Number(value) as GraphicsChoice))}
+            >
+              <SelectTrigger className="bg-input border-border sm:w-72" aria-label="Graphics quality" data-testid="select-graphics">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="auto">Automatic</SelectItem>
+                {QUALITIES.map(({ name }, level) => <SelectItem key={name} value={String(level)}>{name}</SelectItem>)}
+              </SelectContent>
+            </Select>
           </CardContent>
         </Card>
 

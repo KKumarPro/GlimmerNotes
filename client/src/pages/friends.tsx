@@ -14,8 +14,8 @@ import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { Users, UserPlus, UserMinus, MessageCircle, Gamepad2, Check, X, Zap } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
-import type { FriendWithDetails } from "@shared/schema";
-import Snowfall from "react-snowfall";
+import type { FriendWithDetails, PetWithPartner } from "@shared/schema";
+import { FriendshipScore } from "@/components/FriendshipScore";
 
 
 export default function Friends() {
@@ -28,6 +28,8 @@ export default function Friends() {
   const { data: friends = [], isLoading, error } = useQuery<FriendWithDetails[]>({
     queryKey: ["/api/friends"],
   });
+
+  const { data: pet } = useQuery<PetWithPartner | null>({ queryKey: ["/api/pet"] });
 
   const addFriendMutation = useMutation({
     mutationFn: async (username: string) => {
@@ -84,6 +86,7 @@ export default function Friends() {
   };
 
   const acceptedFriends = friends.filter(f => f.status === "accepted");
+  const bestStreak = Math.max(...acceptedFriends.map((f) => f.streakCount ?? 0), 0);
   const pending = friends.filter(f => f.status === "pending");
   const pendingRequests = pending.filter(f => f.friendId === user?.id);
   const sentRequests = pending.filter(f => f.userId === user?.id);
@@ -94,7 +97,6 @@ export default function Friends() {
   return (
     <Layout>
       <div className="py-12">
-        <Snowfall color="#82C3D9"/>
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           {/* Header */}
           <motion.div
@@ -174,14 +176,16 @@ export default function Friends() {
                           >
                             <div className="flex items-center space-x-4">
                               <PersonAvatar person={friendship.friend} online={friendship.online} className="w-12 h-12" />
-                              <div>
+                              <div className="space-y-1 sm:w-56">
                                 <p className="text-foreground font-medium" data-testid={`friend-name-${index}`}>
                                   {personName(friendship.friend)}
+                                  {pet?.coCarePartner?.id === friendship.friend.id && <span title="Your co-care partner"> 💜</span>}
                                 </p>
                                 <p className="text-sm text-muted-foreground flex items-center">
                                   <Zap className="w-3 h-3 mr-1" />
                                   {friendship.streakCount} day streak
                                 </p>
+                                <FriendshipScore points={friendship.points} />
                               </div>
                             </div>
                             <div className="flex items-center space-x-2">
@@ -250,7 +254,7 @@ export default function Friends() {
                       <div className="flex justify-between items-center">
                         <span className="text-muted-foreground">Best Streak</span>
                         <span className="text-foreground font-semibold" data-testid="text-longest-streak">
-                          {Math.max(...acceptedFriends.map((f) => f.streakCount ?? 0), 0)} days
+                          {bestStreak} {bestStreak === 1 ? "day" : "days"}
                         </span>
                       </div>
                     </div>

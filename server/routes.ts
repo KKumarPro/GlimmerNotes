@@ -1,16 +1,18 @@
 import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { z } from "zod";
-import { GAME_LABELS, GAME_TYPES, type GameType } from "@shared/games";
-import type { Game, PetWithPartner, PublicUser, UserSummary } from "@shared/schema";
+import { FRIENDSHIP_POINTS, friendshipLevel } from "@shared/friendship";
+import { GAMES, GAME_TYPES, type GameType } from "@shared/games";
+import type { DashboardData, DashboardDay, Game, PartnerCandidate, PetWithPartner, PublicUser, UserSummary } from "@shared/schema";
+import { addDays, dayOf } from "@shared/streaks";
 import { registerAccountRoutes } from "./account";
 import { registerAdminRoutes } from "./admin";
 import { generateChatbotResponse, petReaction, withoutPhotos } from "./ai";
 import { setupAuth } from "./auth";
-import { InvalidMove, applyMove, initialState, viewGame } from "./games";
+import { InvalidMove, applyMove, canPlay, firstTurn, initialState, viewGame } from "./games";
 import { HttpError, authed, handle, limiter } from "./http";
 import { idempotent } from "./idempotency";
-import { PET_ACTIONS, careFor, petFacts } from "./pets";
+import { PET_ACTIONS, PetNotReady, careFor, hatchEgg, petFacts, viewPet, warmEgg } from "./pets";
 import { isOnline, sendTo, setupRealtime } from "./realtime";
 import { storage } from "./storage";
 
@@ -23,6 +25,8 @@ const memorySchema = z.object({
   content: text("Description", 2_000_000),
   type: z.enum(["text", "photo"]),
   starPosition: z.object({ x: z.number(), y: z.number(), z: z.number() }).nullish(),
+  /** Nobody else, every friend, or the id of one friend. */
+  shareWith: z.string().max(64).default("nobody"),
 });
 
 const pageSchema = z.object({
@@ -57,7 +61,32 @@ async function petWithPartner(userId: string): Promise<PetWithPartner | null> {
   // Each carer sees the other one, not themselves.
   const partnerId = pet.coCarerId === userId ? pet.userId : pet.coCarerId;
   const coCarePartner = partnerId ? (await storage.getUserSummary(partnerId)) ?? null : null;
-  return { ...pet, coCarePartner };
+  return viewPet(pet, coCarePartner);
+}
+
+const petName = z.string().trim().min(1, "Give it a name").max(20, "That name is too long");
+
+/** Turns "it's too tired" and the like into an answer for the carer. */
+const explainPet = (error: unknown): never => {
+  throw error instanceof PetNotReady ? new HttpError(400, error.message) : error;
+};
+
+const DASHBOARD_DAYS = 14;
+
+/** The last days, also those on which someone wasn't here. */
+async function dashboardDays(user: PublicUser): Promise<DashboardDay[]> {
+  const today = dayOf(new Date(), user.timezone);
+  const joined = user.createdAt ? dayOf(user.createdAt, user.timezone) : today;
+  const first = addDays(today, 1 - DASHBOARD_DAYS);
+  const stats = new Map((await storage.getDailyStats(user.id, first)).map((day) => [day.day, day]));
+  return Array.from({ length: DASHBOARD_DAYS }, (_, i) => {
+    const day = addDays(first, i);
+    const found = stats.get(day);
+    return {
+      ...(found ?? { day, messages: 0, memories: 0, care: 0, games: 0 }),
+      status: day === today ? "today" : found ? "online" : day < joined ? "before" : "missed",
+    };
+  });
 }
 
 /**
@@ -69,7 +98,7 @@ async function factsAbout(user: PublicUser, question: string): Promise<string> {
     storage.getFriends(user.id),
     storage.getPet(user.id),
     storage.countMemories(user.id),
-    /insight|my memor/i.test(question) ? storage.getMemories(user.id, 5) : [],
+    /insight|my memor/i.test(question) ? storage.getOwnMemories(user.id, 5) : [],
   ]);
   const accepted = friends.filter((f) => f.status === "accepted");
   return JSON.stringify({
@@ -77,6 +106,8 @@ async function factsAbout(user: PublicUser, question: string): Promise<string> {
     longestStreak: user.longestStreak ?? 0,
     friends: accepted.length,
     friendshipStreaks: accepted.map((f) => f.streakCount ?? 0).sort((a, b) => b - a).slice(0, 10),
+    friendshipScores: accepted.map((f) => f.points).sort((a, b) => b - a).slice(0, 10)
+      .map((points) => ({ points, level: friendshipLevel(points).name })),
     requestsWaiting: friends.filter((f) => f.status === "pending" && f.friendId === user.id).length,
     pet: pet && petFacts(pet),
     memoriesSaved: memoryCount,
@@ -112,15 +143,38 @@ export function registerRoutes(app: Express): Server {
   }));
 
   app.post("/api/memories", memoryLimit, authed(async (req, res) => {
-    const values = memorySchema.parse(req.body);
-    const memory = await storage.createMemory({ ...values, userId: req.user.id });
-    await storage.recordActivity({
+    const { shareWith, ...values } = memorySchema.parse(req.body);
+    const friends = shareWith === "nobody" ? [] : (await storage.getFriends(req.user.id))
+      .filter((f) => f.status === "accepted" && (shareWith === "friends" || f.friend.id === shareWith))
+      .map((f) => f.friend);
+    if (friends.length === 0 && shareWith !== "nobody" && shareWith !== "friends") {
+      throw new HttpError(403, "You can only share memories with your friends");
+    }
+    const memory = await storage.createMemory({
+      ...values,
       userId: req.user.id,
-      type: "memory_shared",
-      description: `Added a new memory: ${memory.title}`,
-      data: { memoryId: memory.id },
+      isPublic: shareWith === "friends",
+      sharedWithId: shareWith === "friends" ? null : friends[0]?.id ?? null,
     });
-    res.status(201).json(memory);
+    await Promise.all([
+      storage.logActivity({
+        userId: req.user.id,
+        type: "memory_shared",
+        description: `${friends.length ? "Shared" : "Added"} a memory: ${memory.title}`,
+        data: { memoryId: memory.id },
+      }),
+      storage.countToday(req.user, "memories"),
+      ...friends.map((friend) => storage.strengthenFriendship(req.user.id, friend.id, FRIENDSHIP_POINTS.memory)),
+    ]);
+    for (const friend of friends) sendTo(friend.id, { type: "memory", from: nameOf(req.user), title: memory.title });
+    const { id, username, displayName, avatar } = req.user;
+    res.status(201).json({ ...memory, author: { id, username, displayName, avatar } });
+  }));
+
+  app.get("/api/memories/:id", authed(async (req, res) => {
+    const memory = await storage.getMemory(req.params.id, req.user.id);
+    if (!memory) throw new HttpError(404, "Memory not found");
+    res.json(memory);
   }));
 
   app.delete("/api/memories/:id", authed(async (req, res) => {
@@ -172,7 +226,7 @@ export function registerRoutes(app: Express): Server {
     if (!friendship) throw new HttpError(404, "Friend request not found");
 
     await Promise.all([friendship.userId, friendship.friendId].map((userId) =>
-      storage[userId === req.user.id ? "recordActivity" : "logActivity"]({
+      storage.logActivity({
         userId,
         type: "friend_added",
         description: "Connected with a new friend",
@@ -193,47 +247,87 @@ export function registerRoutes(app: Express): Server {
 
   // ---- Pet ----
 
+  /** Caring for a shared pet is something two friends do together. */
+  async function tellPartner(pet: { userId: string; coCarerId: string | null }, user: PublicUser, notice?: string) {
+    if (!pet.coCarerId) return;
+    const partnerId = pet.coCarerId === user.id ? pet.userId : pet.coCarerId;
+    await storage.strengthenFriendship(user.id, partnerId, FRIENDSHIP_POINTS.care);
+    sendTo(partnerId, { type: "pet", notice });
+  }
+
   app.get("/api/pet", authed(async (req, res) => {
     res.json(await petWithPartner(req.user.id));
+  }));
+
+  app.post("/api/pet/warm", petLimit, authed(async (req, res) => {
+    const current = await storage.getPet(req.user.id);
+    const pet = current && await storage.updatePet(current.id, (p) => warmEgg(p)).catch(explainPet);
+    if (!pet) throw new HttpError(404, "Pet not found");
+    await Promise.all([
+      storage.logActivity({ userId: req.user.id, type: "pet_interaction", description: "Kept the egg warm", data: { action: "warm" } }),
+      storage.countToday(req.user, "care"),
+    ]);
+    await tellPartner(pet, req.user);
+    res.json(await petWithPartner(req.user.id));
+  }));
+
+  app.post("/api/pet/hatch", petLimit, authed(async (req, res) => {
+    const { name } = z.object({ name: petName.optional() }).parse(req.body);
+    const current = await storage.getPet(req.user.id);
+    const pet = current && await storage.updatePet(current.id, (p) => hatchEgg(p, name)).catch(explainPet);
+    if (!pet) throw new HttpError(404, "Pet not found");
+    const carers = [pet.userId, pet.coCarerId].filter((id) => id !== null);
+    await Promise.all(carers.map((userId) => storage.logActivity({
+      userId, type: "pet_interaction", description: `${pet.name} hatched from its egg!`, data: { action: "hatch" },
+    })));
+    await tellPartner(pet, req.user, `Your egg hatched! Say hello to ${pet.name}.`);
+    res.json(await petWithPartner(req.user.id));
+  }));
+
+  app.patch("/api/pet", petLimit, authed(async (req, res) => {
+    const { name } = z.object({ name: petName }).parse(req.body);
+    const pet = await storage.getPet(req.user.id);
+    if (!pet || pet.hatchesAt) throw new HttpError(400, "You can name your pet when it hatches");
+    await storage.updatePet(pet.id, () => ({ name }));
+    await tellPartner(pet, req.user);
+    res.json(await petWithPartner(req.user.id));
+  }));
+
+  /** Friends to choose a co-care partner from. */
+  app.get("/api/pet/partners", authed(async (req, res) => {
+    const friends = (await storage.getFriends(req.user.id)).filter((f) => f.status === "accepted").map((f) => f.friend);
+    const busy = await storage.getCoCarers(friends.map((friend) => friend.id));
+    res.json(friends.map((friend): PartnerCandidate => ({ ...friend, available: !busy.has(friend.id) })));
   }));
 
   app.post("/api/pet/action", petLimit, authed(async (req, res) => {
     const { action } = z.object({ action: z.enum(PET_ACTIONS) }).parse(req.body);
     const current = await storage.getPet(req.user.id);
-    const pet = current && await storage.updatePet(current.id, (p) => careFor(p, action));
+    const pet = current && await storage.updatePet(current.id, (p) => careFor(p, action, req.user.id)).catch(explainPet);
     if (!pet) throw new HttpError(404, "Pet not found");
 
     const verbs = { feed: "Fed", play: "Played with", sleep: "Tucked in", exercise: "Exercised with" };
-    await storage.recordActivity({
-      userId: req.user.id,
-      type: "pet_interaction",
-      description: `${verbs[action]} ${pet.name}`,
-      data: { action },
-    });
-    if (pet.coCarerId) {
-      const partnerId = pet.coCarerId === req.user.id ? pet.userId : pet.coCarerId;
-      await storage.touchFriendStreak(req.user.id, partnerId);
-      sendTo(partnerId, { type: "pet" });
-    }
+    await Promise.all([
+      storage.logActivity({
+        userId: req.user.id,
+        type: "pet_interaction",
+        description: `${verbs[action]} ${pet.name}`,
+        data: { action },
+      }),
+      storage.countToday(req.user, "care"),
+    ]);
+    await tellPartner(pet, req.user);
     res.json({ pet, response: petReaction(pet, action), leveledUp: (pet.level ?? 1) > (current.level ?? 1) });
   }));
 
   app.post("/api/pet/co-care", authed(async (req, res) => {
-    const { username } = usernameSchema.parse(req.body);
-    const friend = await storage.getUserByUsername(username);
-    if (!friend || !(await storage.areFriends(req.user.id, friend.id))) {
+    const { friendId } = z.object({ friendId: z.string().max(64) }).parse(req.body);
+    if (!(await storage.areFriends(req.user.id, friendId))) {
       throw new HttpError(400, "You can only share your pet with a friend");
     }
-    const [mine, theirs] = await Promise.all([
-      storage.getPet(req.user.id),
-      storage.getPet(friend.id),
-    ]);
-    if (!mine) throw new HttpError(404, "Pet not found");
-    if (mine.coCarerId) throw new HttpError(400, "You already share a pet with someone");
-    if (theirs?.coCarerId) throw new HttpError(400, "They already share a pet with someone");
-
-    await storage.updatePet(mine.id, () => ({ coCarerId: friend.id }));
-    sendTo(friend.id, { type: "pet" });
+    const problem = await storage.sharePet(req.user.id, friendId);
+    if (problem) throw new HttpError(400, problem);
+    sendTo(friendId, { type: "pet", notice: `${nameOf(req.user)} chose you as their co-care partner. You now look after one pet together!` });
     res.json(await petWithPartner(req.user.id));
   }));
 
@@ -241,7 +335,7 @@ export function registerRoutes(app: Express): Server {
     const pet = await storage.getPet(req.user.id);
     if (!pet?.coCarerId) throw new HttpError(400, "You aren't sharing a pet");
     const partnerId = pet.coCarerId === req.user.id ? pet.userId : pet.coCarerId;
-    await storage.updatePet(pet.id, () => ({ coCarerId: null }));
+    await storage.updatePet(pet.id, () => ({ coCarerId: null, partnerCaredAt: null }));
     sendTo(partnerId, { type: "pet" });
     res.json(await petWithPartner(req.user.id));
   }));
@@ -261,8 +355,8 @@ export function registerRoutes(app: Express): Server {
     const message = await storage.createChatMessage(req.user.id, friendId, content);
     // Streaks first: browsers reload them when the event arrives.
     await Promise.all([
-      storage.touchFriendStreak(req.user.id, friendId),
-      storage.touchUserStreak(req.user.id),
+      storage.strengthenFriendship(req.user.id, friendId, FRIENDSHIP_POINTS.message),
+      storage.countToday(req.user, "messages"),
     ]);
     // Also sent to the sender, whose other tabs should show it.
     sendTo(friendId, { type: "chat", message });
@@ -291,7 +385,7 @@ export function registerRoutes(app: Express): Server {
       player1Id: req.user.id,
       player2Id: opponentId,
       gameState: initialState(gameType, req.user.id, opponentId),
-      currentTurn: gameType === "tic-tac-toe" ? req.user.id : null,
+      currentTurn: firstTurn(gameType, req.user.id),
     });
     sendTo(opponentId, { type: "game", gameId: game.id, challenger: nameOf(req.user) });
     res.status(201).json(await gameFor(game, req.user.id));
@@ -319,15 +413,16 @@ export function registerRoutes(app: Express): Server {
     if (!game) throw new HttpError(404, "Game not found");
 
     const opponentId = otherPlayer(game, req.user.id);
-    await Promise.all([
-      storage.touchFriendStreak(req.user.id, opponentId),
-      storage.touchUserStreak(req.user.id),
-    ]);
+    await storage.strengthenFriendship(req.user.id, opponentId, game.status === "finished" ? FRIENDSHIP_POINTS.game : 0);
     if (game.status === "finished") {
+      await storage.countToday(req.user, "games");
+      const opponent = await storage.getUser(opponentId);
+      if (opponent) await storage.countToday(opponent, "games");
+      const { label, together } = GAMES[game.gameType as GameType];
       await Promise.all([req.user.id, opponentId].map((userId) => storage.logActivity({
         userId,
         type: "game_played",
-        description: `${game.winnerId === userId ? "Won" : game.winnerId ? "Lost" : "Drew"} a game of ${GAME_LABELS[game.gameType as GameType]}`,
+        description: `${together ? "Finished" : game.winnerId === userId ? "Won" : game.winnerId ? "Lost" : "Drew"} a game of ${label}`,
         data: { gameId },
       })));
     }
@@ -354,13 +449,29 @@ export function registerRoutes(app: Express): Server {
 
   app.get("/api/dashboard", authed(async (req, res) => {
     const { user } = req;
-    const [memories, friends, pet, activities] = await Promise.all([
+    const [memories, friends, pet, activities, days, remember, games] = await Promise.all([
       storage.countMemories(user.id),
-      storage.countFriends(user.id),
-      storage.getPet(user.id),
-      storage.getActivities(user.id, 5),
+      storage.getFriends(user.id),
+      petWithPartner(user.id),
+      storage.getActivities(user.id, 8),
+      dashboardDays(user),
+      storage.getMemoryToRemember(user.id, dayOf(new Date(), user.timezone)),
+      storage.getActiveGames(user.id),
     ]);
-    res.json({ user, memories, friends, petLevel: pet?.level ?? 1, activities });
+    const accepted = friends.filter((f) => f.status === "accepted");
+    const data: DashboardData = {
+      user, memories, activities, days, pet,
+      friends: accepted.length,
+      petLevel: pet?.level ?? 1,
+      closest: accepted
+        .map((f) => ({ ...f, online: isOnline(f.friend.id) }))
+        .sort((a, b) => b.points - a.points)
+        .slice(0, 4),
+      remember: remember ?? null,
+      gamesWaiting: games.filter((game) => canPlay(game, user.id)).length,
+      requestsWaiting: friends.filter((f) => f.status === "pending" && f.friendId === user.id).length,
+    };
+    res.json(data);
   }));
 
   app.post("/api/chatbot", chatbotLimits, authed(async (req, res) => {

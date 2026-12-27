@@ -12,7 +12,6 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { StarField } from "@/components/StarField";
 import { Sparkles, Heart, Users } from "lucide-react";
-import Snowfall from "react-snowfall";
 
 
 const loginSchema = z.object({
@@ -72,7 +71,6 @@ export default function AuthPage() {
 
   return (
     <div className="min-h-screen cosmic-bg relative overflow-hidden">
-      <Snowfall color="#82C3D9"/>
       <StarField />
       
       <div className="relative z-10 min-h-screen flex">

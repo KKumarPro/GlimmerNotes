@@ -7,11 +7,24 @@ export interface Stage {
   renderer: THREE.WebGLRenderer;
 }
 
+export interface SceneLoop {
+  /** Moves the scene and draws it. */
+  frame: (timeMs: number) => void;
+  resize?: (width: number, height: number) => void;
+  dispose?: () => void;
+}
+
 function disposeObject(object: THREE.Object3D) {
   object.traverse((child) => {
     const { geometry, material } = child as THREE.Mesh;
     geometry?.dispose();
-    (Array.isArray(material) ? material : [material]).forEach((m) => m?.dispose());
+    (Array.isArray(material) ? material : [material]).forEach((m) => {
+      if (!m) return;
+      Object.values(m).forEach((value) => { if (value instanceof THREE.Texture) value.dispose(); });
+      m.dispose();
+    });
+    // Lights, mirrors and instanced meshes hold memory of their own.
+    if ("dispose" in child && typeof child.dispose === "function") child.dispose();
   });
 }
 
@@ -22,11 +35,11 @@ export function clearGroup(group: THREE.Group) {
 
 /**
  * Runs a Three.js scene inside `containerRef` and frees it on unmount.
- * `setup` runs once and returns the function that draws each frame's changes.
+ * `setup` runs once and returns what to do on every frame.
  */
 export function useThreeScene(
   containerRef: RefObject<HTMLElement>,
-  setup: (stage: Stage) => (timeMs: number) => void,
+  setup: (stage: Stage) => SceneLoop,
 ) {
   const [supported, setSupported] = useState(true);
   const setupRef = useRef(setup);
@@ -37,7 +50,7 @@ export function useThreeScene(
 
     let renderer: THREE.WebGLRenderer;
     try {
-      renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+      renderer = new THREE.WebGLRenderer({ alpha: true, powerPreference: "high-performance" });
     } catch {
       setSupported(false);
       return;
@@ -55,20 +68,19 @@ export function useThreeScene(
       camera.aspect = clientWidth / clientHeight;
       camera.updateProjectionMatrix();
       renderer.setSize(clientWidth, clientHeight);
+      loop.resize?.(clientWidth, clientHeight);
     };
-    const drawFrame = setupRef.current({ scene, camera, renderer });
+    const loop = setupRef.current({ scene, camera, renderer });
     resize();
     const observer = new ResizeObserver(resize);
     observer.observe(container);
 
-    renderer.setAnimationLoop((time) => {
-      drawFrame(time);
-      renderer.render(scene, camera);
-    });
+    renderer.setAnimationLoop(loop.frame);
 
     return () => {
       renderer.setAnimationLoop(null);
       observer.disconnect();
+      loop.dispose?.();
       disposeObject(scene);
       renderer.dispose();
       renderer.domElement.remove();

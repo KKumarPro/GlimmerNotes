@@ -4,7 +4,8 @@ import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
 import { eq } from "drizzle-orm";
 import { WebSocket } from "ws";
-import { chatMessages, contactMessages, handledRequests, memories, sessions, users } from "@shared/schema";
+import { chatMessages, contactMessages, dailyStats, friends, games, handledRequests, memories, pets, sessions, users } from "@shared/schema";
+import { addDays, dayOf } from "@shared/streaks";
 import { createApp } from "../server/app";
 import { closeDatabase, db } from "../server/db";
 import { cleanUp } from "../server/jobs";
@@ -77,6 +78,14 @@ async function befriend(a: Awaited<ReturnType<typeof signUp>>, b: Awaited<Return
   return request.data.id as string;
 }
 
+/** New users have an egg. This one is ready at once. */
+async function hatch(browser: Browser, name = "Nova") {
+  await db.update(pets).set({ hatchesAt: new Date(Date.now() - 1000) }).where(eq(pets.userId, browser.id));
+  const res = await browser.post("/api/pet/hatch", { name });
+  assert.equal(res.status, 200, res.text);
+  return res.data;
+}
+
 const nextEvent = (ws: WebSocket, type: string) => new Promise<any>((resolve, reject) => {
   const timer = setTimeout(() => reject(new Error(`No "${type}" event`)), 3000);
   ws.on("message", (raw) => {
@@ -123,7 +132,7 @@ test("friends: only the recipient can accept, and details stay private", async (
   assert.equal((await accept(b.browser)).status, 404);
 
   const list = await a.browser.get("/api/friends");
-  assert.deepEqual(Object.keys(list.data[0].friend).sort(), ["displayName", "id", "username"]);
+  assert.deepEqual(Object.keys(list.data[0].friend).sort(), ["avatar", "displayName", "id", "username"]);
   assert.equal((await a.browser.get("/api/dashboard")).data.friends, 1);
   assert.equal((await c.browser.send("DELETE", `/api/friends/${request.id}`)).status, 404);
   assert.equal((await b.browser.send("DELETE", `/api/friends/${request.id}`)).status, 204);
@@ -172,6 +181,7 @@ test("memories: paged, private and deletable, with room for a photo", async () =
   const page = await a.browser.get("/api/memories?limit=2&offset=0");
   assert.deepEqual(page.data.map((m: any) => m.title), ["three", "two"]);
   assert.deepEqual((await b.browser.get("/api/memories")).data, []);
+  assert.equal((await b.browser.get(`/api/memories/${page.data[0].id}`)).status, 404);
   assert.equal((await b.browser.send("DELETE", `/api/memories/${page.data[0].id}`)).status, 404);
   assert.equal((await a.browser.send("DELETE", `/api/memories/${page.data[0].id}`)).status, 204);
   assert.equal((await a.browser.get("/api/dashboard")).data.memories, 2);
@@ -180,12 +190,148 @@ test("memories: paged, private and deletable, with room for a photo", async () =
   assert.equal((await a.browser.get("/api/dashboard")).data.user.currentStreak, 1);
 });
 
+test("memories: shared with every friend or with one, and only while they are friends", async () => {
+  const [a, b, c] = [await signUp("abe"), await signUp("bea"), await signUp("cal")];
+  const friendship = await befriend(a, b);
+  await befriend(a, c);
+  const share = (title: string, shareWith?: string) => a.browser.post("/api/memories", { title, content: "x", type: "text", shareWith });
+  const titles = async (who: Browser) => (await who.get("/api/memories")).data.map((m: any) => m.title).sort();
+  const ws = await b.browser.socket();
+  const received = nextEvent(ws, "memory");
+
+  assert.equal((await share("all", "friends")).status, 201);
+  assert.equal((await received).title, "all");
+  assert.equal((await share("bea only", b.browser.id)).status, 201);
+  assert.equal((await share("secret")).status, 201);
+  assert.equal((await share("stranger", "nobody-i-know")).status, 403);
+
+  assert.deepEqual(await titles(a.browser), ["all", "bea only", "secret"]);
+  assert.deepEqual(await titles(b.browser), ["all", "bea only"]);
+  assert.deepEqual(await titles(c.browser), ["all"]);
+  const seen = (await c.browser.get("/api/memories")).data[0];
+  assert.equal(seen.author.username, a.username);
+  assert.equal((await c.browser.send("DELETE", `/api/memories/${seen.id}`)).status, 404);
+
+  const [toB] = (await b.browser.get("/api/friends")).data;
+  assert.equal(toB.streakCount, 1);
+  assert.equal(toB.points, 25);
+  await b.browser.send("DELETE", `/api/friends/${friendship}`);
+  assert.deepEqual(await titles(b.browser), []);
+  ws.close();
+});
+
+test("day streak: being online is enough, and a missed day starts it again", async () => {
+  const { browser } = await signUp("dee");
+  const streak = async () => (await browser.get("/api/dashboard")).data.user.currentStreak;
+  const lastSeen = (days: number) => db.update(users)
+    .set({ lastActive: new Date(Date.now() - days * 24 * 60 * 60 * 1000) }).where(eq(users.id, browser.id));
+  assert.equal(await streak(), 1);
+  assert.equal(await streak(), 1);
+  await lastSeen(1);
+  // Many requests at once still count as one day.
+  await Promise.all(Array.from({ length: 6 }, () => browser.get("/api/user")));
+  assert.equal(await streak(), 2);
+  await lastSeen(1);
+  assert.equal(await streak(), 3);
+  await lastSeen(2);
+  assert.equal(await streak(), 1);
+  assert.equal((await browser.get("/api/user")).data.longestStreak, 3);
+
+  await browser.send("GET", "/api/user", undefined, { "X-Timezone": "Asia/Kolkata" });
+  assert.equal((await browser.get("/api/user")).data.timezone, "Asia/Kolkata");
+  await browser.send("GET", "/api/user", undefined, { "X-Timezone": "Moon/Base" });
+  assert.equal((await browser.get("/api/user")).data.timezone, "Asia/Kolkata");
+});
+
+test("dashboard: what was done and missed, the closest friends, and a memory to remember", async () => {
+  const [a, b] = [await signUp("eli"), await signUp("flo")];
+  await befriend(a, b);
+  await a.browser.post(`/api/chat/${b.browser.id}`, { content: "hi" });
+  const { data: memory } = await a.browser.post("/api/memories", { title: "Lake", content: "x", type: "text", shareWith: "friends" });
+  const today = dayOf(new Date());
+  await db.update(users).set({ createdAt: new Date(Date.now() - 5 * 24 * 60 * 60 * 1000) }).where(eq(users.id, a.browser.id));
+  await db.insert(dailyStats).values({ userId: a.browser.id, day: addDays(today, -2), care: 4 });
+  await db.update(memories).set({ createdAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000) }).where(eq(memories.id, memory.id));
+
+  const { data } = await a.browser.get("/api/dashboard");
+  assert.equal(data.days.length, 14);
+  assert.deepEqual(data.days.slice(-7).map((d: any) => d.status), ["before", "missed", "missed", "missed", "online", "missed", "today"]);
+  assert.deepEqual([data.days.at(-1).messages, data.days.at(-1).memories, data.days.at(-3).care], [1, 1, 4]);
+  assert.equal(data.closest[0].friend.username, b.username);
+  assert.equal(data.closest[0].points, 16);
+  assert.equal(data.remember.title, "Lake");
+  assert.equal(data.pet.egg.ready, false);
+  assert.equal((await b.browser.get("/api/dashboard")).data.remember.author.username, a.username);
+});
+
+test("friendship points: limited per day", async () => {
+  const [a, b] = [await signUp("gil"), await signUp("han")];
+  const id = await befriend(a, b);
+  for (let i = 0; i < 7; i++) await a.browser.post("/api/memories", { title: "m", content: "x", type: "text", shareWith: "friends" });
+  assert.equal((await a.browser.get("/api/friends")).data[0].points, 60);
+  await db.update(friends).set({ lastInteraction: new Date(Date.now() - 24 * 60 * 60 * 1000) }).where(eq(friends.id, id));
+  await a.browser.post(`/api/chat/${b.browser.id}`, { content: "morning" });
+  const [friend] = (await a.browser.get("/api/friends")).data;
+  assert.deepEqual([friend.points, friend.streakCount], [66, 2]);
+});
+
+test("profile picture: a photo or a ready-made one, seen by friends only", async () => {
+  const [a, b, c] = [await signUp("ian"), await signUp("joy"), await signUp("kai")];
+  await befriend(a, b);
+  const set = (body: unknown) => a.browser.send("PUT", "/api/account/avatar", body);
+  const webp = Buffer.concat([Buffer.from("RIFF0000WEBPVP8 "), Buffer.alloc(40)]).toString("base64");
+  const saved = await set({ photo: `data:image/webp;base64,${webp}` });
+  assert.match(saved.data.avatar, /^photo:/);
+  assert.equal((await b.browser.get("/api/friends")).data[0].friend.avatar, saved.data.avatar);
+  const picture = await b.browser.get(`/api/avatars/${a.browser.id}`);
+  assert.equal(picture.headers.get("content-type"), "image/webp");
+  assert.equal((await c.browser.get(`/api/avatars/${a.browser.id}`)).status, 404);
+
+  assert.equal((await set({ photo: `data:image/png;base64,${webp}` })).status, 400);
+  assert.equal((await set({ photo: "data:image/svg+xml;base64,PHN2Zz4=" })).status, 400);
+  assert.equal((await set({ preset: 99 })).status, 400);
+  assert.equal((await set({ preset: 2 })).data.avatar, "preset:2");
+  assert.equal((await b.browser.get(`/api/avatars/${a.browser.id}`)).status, 404);
+  assert.equal((await set({})).data.avatar, null);
+});
+
+test("egg: everyone starts with one, two can warm it, and it hatches when it is ready", async () => {
+  const [a, b] = [await signUp("lea"), await signUp("max")];
+  await befriend(a, b);
+  const egg = (await a.browser.get("/api/pet")).data;
+  const days = (Date.parse(egg.hatchesAt) - Date.now()) / (24 * 60 * 60 * 1000);
+  assert.ok(days > 3.9 && days <= 4, String(days));
+  assert.equal((await a.browser.post("/api/pet/action", { action: "feed" })).status, 400);
+  assert.equal((await a.browser.post("/api/pet/hatch", { name: "Too soon" })).status, 400);
+
+  assert.equal((await a.browser.post("/api/pet/co-care", { friendId: b.browser.id })).status, 200);
+  assert.equal((await b.browser.post("/api/pet/warm")).status, 200);
+  assert.equal((await a.browser.post("/api/pet/warm")).status, 400);
+
+  const ws = await b.browser.socket();
+  const told = nextEvent(ws, "pet");
+  const pet = await hatch(a.browser, "Luna");
+  assert.deepEqual([pet.name, pet.egg, pet.id], ["Luna", null, egg.id]);
+  assert.match((await told).notice, /Luna/);
+  assert.equal((await b.browser.get("/api/pet")).data.name, "Luna");
+  assert.equal((await b.browser.send("PATCH", "/api/pet", { name: "Nebula" })).data.name, "Nebula");
+  assert.equal((await b.browser.send("PATCH", "/api/pet", { name: " " })).status, 400);
+  ws.close();
+});
+
 test("pet: shared with one friend, and both see each other", async () => {
   const [a, b, c] = [await signUp("jon"), await signUp("kim"), await signUp("leo")];
   const friendshipId = await befriend(a, b);
   const own = (await b.browser.get("/api/pet")).data.id;
-  assert.equal((await a.browser.post("/api/pet/co-care", { username: c.username })).status, 400);
-  assert.equal((await a.browser.post("/api/pet/co-care", { username: b.username })).status, 200);
+  await befriend(b, c);
+  const partners = async () => (await c.browser.get("/api/pet/partners")).data.map((p: any) => [p.username, p.available]);
+  assert.deepEqual(await partners(), [[b.username, true]]);
+  assert.equal((await a.browser.post("/api/pet/co-care", { friendId: c.browser.id })).status, 400);
+  assert.equal((await a.browser.post("/api/pet/co-care", { friendId: b.browser.id })).status, 200);
+  assert.deepEqual(await partners(), [[b.username, false]]);
+  assert.equal((await c.browser.post("/api/pet/co-care", { friendId: b.browser.id })).data.error, "They already share a pet with someone");
+  assert.equal((await b.browser.post("/api/pet/co-care", { friendId: c.browser.id })).data.error, "You already share a pet with someone");
+  await hatch(a.browser);
 
   const [petA, petB] = [(await a.browser.get("/api/pet")).data, (await b.browser.get("/api/pet")).data];
   assert.equal(petA.id, petB.id);
@@ -193,7 +339,9 @@ test("pet: shared with one friend, and both see each other", async () => {
   assert.equal(petB.coCarePartner.username, a.username);
 
   await Promise.all([a, b].map((x) => x.browser.post("/api/pet/action", { action: "play" })));
-  assert.equal((await a.browser.get("/api/pet")).data.bond, 40);
+  // The second one gets the bonus for caring together: 30 + 5 + 8.
+  const shared = (await a.browser.get("/api/pet")).data;
+  assert.deepEqual([shared.bond, shared.togetherBonus], [43, true]);
   assert.equal((await a.browser.post("/api/pet/action", { action: "explode" })).status, 400);
 
   await a.browser.send("DELETE", `/api/friends/${friendshipId}`);
@@ -213,6 +361,13 @@ test("games: friends play, outsiders cannot look", async () => {
   assert.equal((await b.browser.get(`/api/games/${game.id}`)).data.result, "lost");
   assert.deepEqual((await a.browser.get("/api/games")).data, []);
   assert.match((await b.browser.get("/api/activities")).data[0].description, /^Lost a game/);
+  assert.equal((await b.browser.get("/api/dashboard")).data.days.at(-1).games, 1);
+  assert.equal((await a.browser.get("/api/friends")).data[0].points, 20);
+
+  // Finished games don't fill the database.
+  await db.update(games).set({ createdAt: new Date(Date.now() - 8 * 24 * 60 * 60 * 1000) }).where(eq(games.id, game.id));
+  await cleanUp();
+  assert.equal((await db.select().from(games).where(eq(games.id, game.id))).length, 0);
 });
 
 test("other: assistant without a key, contact form, unknown routes, bad JSON", async () => {
@@ -255,7 +410,9 @@ test("account: download everything, then delete it without harming friends", asy
   await a.browser.post("/api/memories", { title: "Trip", content: "x", type: "text" });
   await b.browser.post(`/api/chat/${a.browser.id}`, { content: "hi rae" });
   await a.browser.post("/api/games", { gameType: "cosmic-cards", opponentId: b.browser.id });
-  await b.browser.post("/api/pet/co-care", { username: a.username });
+  await b.browser.post("/api/pet/co-care", { friendId: a.browser.id });
+  await b.browser.post("/api/memories", { title: "Ours", content: "x", type: "text", shareWith: a.browser.id });
+  await a.browser.send("PUT", "/api/account/avatar", { preset: 1 });
 
   const file = await a.browser.get("/api/account/export");
   assert.match(file.headers.get("content-disposition")!, /glimmer-data\.json/);

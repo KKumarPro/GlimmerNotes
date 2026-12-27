@@ -2,8 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useParams } from "wouter";
 import { motion } from "framer-motion";
-import { ArrowLeft, MessageCircle, Send, Users, WifiOff } from "lucide-react";
-import Snowfall from "react-snowfall";
+import { ArrowLeft, MessageCircle, Send, Timer, Users, WifiOff } from "lucide-react";
 import type { ChatMessage, Conversation } from "@shared/schema";
 import { Layout } from "@/components/Layout";
 import { ErrorState } from "@/components/PageStates";
@@ -19,6 +18,14 @@ import { apiRequest } from "@/lib/queryClient";
 import { cn } from "@/lib/utils";
 
 const PENDING = "pending-";
+const HOUR_MS = 60 * 60_000;
+const LIFETIME_MS = 24 * HOUR_MS;
+
+const expiresIn = (message: ChatMessage, now: number) =>
+  message.createdAt ? new Date(message.createdAt).getTime() + LIFETIME_MS - now : LIFETIME_MS;
+
+/** "5h left", or "20 min left" */
+const leftText = (ms: number) => (ms >= HOUR_MS ? `${Math.floor(ms / HOUR_MS)}h left` : `${Math.max(1, Math.ceil(ms / 60_000))} min left`);
 
 function ConversationList({ selectedId, onSelect }: { selectedId?: string; onSelect: (id: string) => void }) {
   const { data: conversations, isLoading, error } = useQuery<Conversation[]>({
@@ -82,7 +89,15 @@ function ChatWindow({ conversation, onBack }: { conversation: Conversation; onBa
   const listRef = useRef<HTMLDivElement>(null);
   const queryKey = ["/api/chat", friend.id];
 
-  const { data: messages, isLoading, error } = useQuery<ChatMessage[]>({ queryKey });
+  const { data: loaded, isLoading, error } = useQuery<ChatMessage[]>({ queryKey });
+  // Messages also disappear from a page that stays open.
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
+  const messages = loaded?.filter((message) => expiresIn(message, now) > 0);
+  const latestId = messages?.at(-1)?.id;
 
   const sendMutation = useMutation({
     mutationFn: async ({ content }: { content: string; pendingId: string }): Promise<ChatMessage> =>
@@ -106,7 +121,7 @@ function ChatWindow({ conversation, onBack }: { conversation: Conversation; onBa
 
   useEffect(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" });
-  }, [messages]);
+  }, [latestId]);
 
   const send = (event: React.FormEvent) => {
     event.preventDefault();
@@ -128,6 +143,9 @@ function ChatWindow({ conversation, onBack }: { conversation: Conversation; onBa
             <p className="font-medium text-foreground" data-testid="text-chat-partner">{personName(friend)}</p>
             <p className="text-sm text-muted-foreground" data-testid="text-presence">{online ? "Online" : "Offline"}</p>
           </div>
+          <p className="ml-auto text-xs text-muted-foreground flex items-center gap-1" title="Messages disappear 24 hours after they were sent">
+            <Timer className="w-3.5 h-3.5" /> 24h
+          </p>
         </div>
       </CardHeader>
 
@@ -170,6 +188,7 @@ function ChatWindow({ conversation, onBack }: { conversation: Conversation; onBa
                     hour: "2-digit",
                     minute: "2-digit",
                   })}
+                  {!isPending && ` · ${leftText(expiresIn(message, now))}`}
                 </p>
               </div>
             </div>
@@ -210,7 +229,6 @@ export default function Chat() {
 
   return (
     <Layout hideAssistant>
-      <Snowfall color="#82C3D9" />
       <div className="py-8 sm:py-12 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <motion.div
           className="text-center mb-8 sm:mb-12"

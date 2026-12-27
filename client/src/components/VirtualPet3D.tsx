@@ -1,23 +1,28 @@
 import { useEffect, useRef } from "react";
 import * as THREE from "three";
-import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { Heart } from "lucide-react";
+import { paletteFor, seededRandom } from "@shared/pets";
+import { createEngine } from "@/graphics/engine";
 import { useThreeScene } from "@/hooks/use-three-scene";
+import { createEgg } from "./pet/egg";
 import { createNuvari, type PetLooks, type PetState } from "./pet/nuvari";
+import { petSky } from "./pet/world";
 
 interface VirtualPet3DProps extends PetLooks {
   name: string;
   happiness: number;
   energy: number;
   action: PetState["action"];
+  /** How far the egg is, from 0 to 1. Empty once the pet is out. */
+  egg: number | null;
   onPetClick: () => void;
 }
 
 /** What must stay in view around the pet, in the scene's units. */
-const VIEW = { width: 5.3, height: 5.7, distance: 9 };
+const VIEW = { width: 5.3, height: 5.35, distance: 9 };
 
 /** Give it a `key` that changes with the looks: those are only read once. */
-export function VirtualPet3D({ name, id, stage, shared, happiness, energy, action, onPetClick }: VirtualPet3DProps) {
+export function VirtualPet3D({ name, id, stage, shared, happiness, energy, action, egg, onPetClick }: VirtualPet3DProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const look = useRef({ x: 0, y: 0 });
   const state = useRef<PetState>({ happiness, energy, action, look: look.current });
@@ -37,30 +42,43 @@ export function VirtualPet3D({ name, id, stage, shared, happiness, energy, actio
   }, []);
 
   const supported = useThreeScene(containerRef, ({ scene, camera, renderer }) => {
-    renderer.toneMapping = THREE.NeutralToneMapping;
-    renderer.toneMappingExposure = 1;
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    scene.environmentIntensity = 0.35;
-    pmrem.dispose();
-
     const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const update = createNuvari(scene, { id, stage, shared }, calm);
+    const palette = paletteFor(id);
+    const engine = createEngine({ scene, camera, renderer }, {
+      sky: petSky(palette, seededRandom(`${id}-sky`)()),
+      skyLight: 1.6,
+      grade: {
+        shadows: new THREE.Color("#0b0626").multiplyScalar(0.35), highlights: new THREE.Color("#fff1e2"),
+        saturation: 1.12, contrast: 0.22,
+      },
+      calm,
+    }, (sky) => egg === null
+      ? createNuvari(scene, sky, { id, stage, shared }, calm)
+      : createEgg(scene, sky, { id, progress: egg }, calm));
     let last: number | null = null;
-    let aspect = 0;
+    const eye = { x: 0, y: 0 };
 
-    return (timeMs) => {
-      if (camera.aspect !== aspect) {
-        aspect = camera.aspect;
+    return {
+      resize(width, height) {
         // Wide or tall, the whole pet fits.
-        const height = Math.max(VIEW.height, VIEW.width / aspect);
-        camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(height / 2 / VIEW.distance));
-        camera.position.set(0, 0.7, VIEW.distance);
-        camera.lookAt(0, 0.15, 0);
+        const view = Math.max(VIEW.height, VIEW.width / camera.aspect);
+        camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(view / 2 / VIEW.distance));
         camera.updateProjectionMatrix();
-      }
-      update(last === null ? 0 : (timeMs - last) / 1000, state.current);
-      last = timeMs;
+        engine.resize(width, height);
+      },
+      frame(timeMs) {
+        const delta = last === null ? 0 : (timeMs - last) / 1000;
+        last = timeMs;
+        const speed = engine.content.update(delta, state.current);
+        // The camera drifts with the pointer, which shows how deep the scene is.
+        const follow = calm ? 0 : 1 - Math.exp(-delta * 2.5);
+        eye.x += (look.current.x * 0.7 - eye.x) * follow;
+        eye.y += (look.current.y * 0.3 - eye.y) * follow;
+        camera.position.set(eye.x, 0.85 + eye.y, VIEW.distance);
+        camera.lookAt(0, 0.05, 0);
+        engine.render(delta, speed);
+      },
+      dispose: engine.dispose,
     };
   });
 
@@ -68,19 +86,19 @@ export function VirtualPet3D({ name, id, stage, shared, happiness, energy, actio
     <button
       type="button"
       onClick={onPetClick}
-      aria-label={`Play with ${name}`}
+      aria-label={egg === null ? `Play with ${name}` : "Your egg"}
       className="block w-full rounded-2xl cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       data-testid="virtual-pet-3d"
     >
       <span
         ref={containerRef}
-        className="block w-full h-[22rem] sm:h-[28rem] rounded-2xl overflow-hidden"
+        className="block w-full h-[22rem] sm:h-[30rem] viewport overflow-hidden"
         style={{ background: "radial-gradient(ellipse at 50% 40%, #35206f 0%, #1c1145 45%, #0e0926 100%)" }}
       >
         {!supported && (
           <span className="h-full flex flex-col items-center justify-center text-muted-foreground">
             <Heart className="w-16 h-16 mb-4 text-accent" />
-            Your browser can't show {name} in 3D
+            Your browser can't show {egg === null ? name : "your egg"} in 3D
           </span>
         )}
       </span>

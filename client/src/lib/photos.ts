@@ -14,6 +14,21 @@ export async function compressPhoto(file: File): Promise<string> {
   return webp.startsWith("data:image/webp") ? webp : canvas.toDataURL("image/jpeg", 0.8);
 }
 
+const AVATAR_SIDE = 256;
+
+/** Cuts the middle out of a photo and makes it small enough for a profile picture. */
+export async function squarePhoto(file: File): Promise<string> {
+  const image = await createImageBitmap(file);
+  const side = Math.min(image.width, image.height);
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = AVATAR_SIDE;
+  canvas.getContext("2d")!.drawImage(
+    image, (image.width - side) / 2, (image.height - side) / 2, side, side, 0, 0, AVATAR_SIDE, AVATAR_SIDE);
+  image.close();
+  const webp = canvas.toDataURL("image/webp", 0.85);
+  return webp.startsWith("data:image/webp") ? webp : canvas.toDataURL("image/jpeg", 0.85);
+}
+
 // A memory keeps its photo inside its text content.
 export const withPhoto = (text: string, photo: string) => `${text}\n\n[Photo: ${photo}]`;
 

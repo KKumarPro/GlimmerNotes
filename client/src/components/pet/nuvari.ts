@@ -1,16 +1,24 @@
 import * as THREE from "three";
 import { paletteFor, seededRandom } from "@shared/pets";
-import { bodyMaterial, pawMaterial, petalMaterial, type Bend, type PetUniforms } from "./materials";
-import { bodyGeometry, islandGeometry, petalGeometry, starGeometry } from "./shapes";
-import { eyeTexture, glowTexture, mossTexture, ringTexture, sleepTexture, sparkleTexture } from "./textures";
+import { fuse } from "@/graphics/fuse";
+import { fixedSteps, Spring } from "@/graphics/physics";
+import type { Quality } from "@/graphics/quality";
+import type { SkyMaps } from "@/graphics/sky";
+import { bodyMaterial, furMaterial, pawMaterial, petalMaterial, type FurUniforms, type PetUniforms } from "./materials";
+import { bodyGeometry, petalGeometry, starGeometry } from "./shapes";
+import { eyeTexture, glowTexture, ringTexture, sleepTexture, sparkleTexture } from "./textures";
+import { createToys } from "./toys";
+import { createWorld, GROUND, ISLAND_RADIUS, ISLAND_TOP } from "./world";
 
 export type PetAction = "feed" | "play" | "sleep" | "exercise";
+/** What can be done with an egg. */
+export type EggAction = "warm" | "hatch";
 
 export interface PetState {
   happiness: number;
   energy: number;
   /** A new object starts the animation again. */
-  action: { type: PetAction } | null;
+  action: { type: PetAction } | { type: EggAction } | null;
   /** Where the pet looks, from -1 to 1. */
   look: { x: number; y: number };
 }
@@ -23,17 +31,21 @@ export interface PetLooks {
 }
 
 const DURATION: Record<PetAction, number> = { feed: 3.2, play: 2.8, sleep: 6.5, exercise: 3.4 };
-const ISLAND_TOP = -1.75;
+const FUR_LAYERS = 24;
 const { clamp, lerp, smoothstep } = THREE.MathUtils;
 const easeInOut = (t: number) => (t < 0.5 ? 2 * t * t : 1 - (2 - 2 * t) ** 2 / 2);
 const between = (t: number, from: number, to: number) => clamp((t - from) / (to - from), 0, 1);
 
-/** Builds a Nuvari on its island and returns the function that moves it. */
-export function createNuvari(scene: THREE.Scene, looks: PetLooks, calm: boolean) {
+const isEggAction = (action: PetState["action"]): action is { type: EggAction } =>
+  action?.type === "warm" || action?.type === "hatch";
+
+/** Builds a Nuvari on its island. */
+export function createNuvari(scene: THREE.Scene, sky: SkyMaps, looks: PetLooks, calm: boolean) {
   const { stage, shared } = looks;
   const palette = paletteFor(looks.id);
   const random = seededRandom(`${looks.id}-marks`);
   const uniforms: PetUniforms = { uTime: { value: 0 }, uGlow: { value: 1 }, uSad: { value: 0 } };
+  const world = createWorld(scene, palette, sky, random, looks.id);
   const glowMap = glowTexture();
   const sparkleMap = sparkleTexture();
 
@@ -59,13 +71,31 @@ export function createNuvari(scene: THREE.Scene, looks: PetLooks, calm: boolean)
   const ray = new THREE.Raycaster();
   const onFace = <T extends THREE.Object3D>(object: T, x: number, y: number, lift = 0): T => {
     ray.set(new THREE.Vector3(x, y, 4), new THREE.Vector3(0, 0, -1));
-    const [hit] = ray.intersectObject(body);
+    const [hit] = ray.intersectObject(body, false);
     const normal = hit?.face?.normal ?? new THREE.Vector3(0, 0, 1);
     object.position.set(x, y, hit?.point.z ?? 1).addScaledVector(normal, lift);
     object.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
     pet.add(object);
     return object;
   };
+
+  const fur: FurUniforms = { uPull: { value: new THREE.Vector3(0, -0.4, 0) } };
+  const coats: THREE.InstancedMesh[] = [];
+  /** Grows fur on a mesh. The body has longer hair than the paws. */
+  const addFur = (mesh: THREE.Mesh, kind: "body" | "paw") => {
+    const [density, length] = kind === "body" ? [27, 0.115] : [150, 0.02];
+    const geometry = kind === "body" ? bodyGeometry(0.5) : new THREE.SphereGeometry(0.2, 16, 12);
+    geometry.setAttribute("aShell", new THREE.InstancedBufferAttribute(new Float32Array(FUR_LAYERS), 1));
+    const coat = new THREE.InstancedMesh(geometry, furMaterial(palette, uniforms, fur, kind, density, length), FUR_LAYERS);
+    for (let i = 0; i < FUR_LAYERS; i++) coat.setMatrixAt(i, new THREE.Matrix4());
+    coat.receiveShadow = true;
+    coat.frustumCulled = false;
+    mesh.add(coat);
+    coats.push(coat);
+    world.water.hideInMirror(coat);
+  };
+  body.castShadow = true;
+  addFur(body, "body");
 
   // ---- Face ----
 
@@ -103,7 +133,7 @@ export function createNuvari(scene: THREE.Scene, looks: PetLooks, calm: boolean)
   const freckleMaterial = new THREE.MeshBasicMaterial({ color: palette.glow });
   const freckles = Array.from({ length: 5 }, (_, i) => {
     const freckle = new THREE.Mesh(new THREE.SphereGeometry(0.022 + random() * 0.018, 10, 8), freckleMaterial);
-    return onFace(freckle, -0.28 + i * 0.14 + (random() - 0.5) * 0.07, 0.98 + random() * 0.17, 0.004);
+    return onFace(freckle, -0.28 + i * 0.14 + (random() - 0.5) * 0.07, 0.98 + random() * 0.17, 0.085);
   });
   const constellation = new THREE.Line(
     new THREE.BufferGeometry().setFromPoints(freckles.map((f) => f.position)),
@@ -113,22 +143,23 @@ export function createNuvari(scene: THREE.Scene, looks: PetLooks, calm: boolean)
 
   // ---- Ears, tail, wings and paws ----
 
-  const bends: (Bend & { kind: "ear" | "tail" | "wing"; side: number })[] = [];
+  const bends: { kind: "ear" | "tail" | "wing"; spring: Spring }[] = [];
   const addPetal = (
     kind: "ear" | "tail" | "wing", side: number, points: [number, number, number][],
     width: (t: number) => number, at: [number, number, number], opacity = 1, thickness = 0.3,
   ) => {
-    const bend = { uDroop: { value: 0 }, uSway: { value: 0 }, uPhase: { value: side * 1.5 + bends.length }, kind, side };
-    const { uDroop, uSway, uPhase } = bend;
+    // Long, soft parts swing on after the body has stopped.
+    const spring = new Spring(kind === "wing" ? 160 : 70, kind === "wing" ? 14 : 6.5);
     const mesh = new THREE.Mesh(
       petalGeometry(points.map(([x, y, z]) => [x * (kind === "tail" ? 1 : side), y, z]), width, thickness),
-      petalMaterial(palette, uniforms, { uDroop, uSway, uPhase }, opacity),
+      petalMaterial(palette, uniforms, { uBend: { value: spring.value }, uPhase: { value: side * 1.5 + bends.length } }, opacity),
     );
     mesh.position.set(...at);
     // The bend happens on the graphics card, so the size Three.js knows is wrong.
     mesh.frustumCulled = false;
+    mesh.castShadow = opacity === 1;
     pet.add(mesh);
-    bends.push(bend);
+    bends.push({ kind, spring });
     return mesh;
   };
 
@@ -169,6 +200,8 @@ export function createNuvari(scene: THREE.Scene, looks: PetLooks, calm: boolean)
     const arm = new THREE.Mesh(pawGeometry, paws);
     arm.scale.set(0.78, 1.25, 0.8);
     arm.position.set(side * 0.06, -0.18, 0.05);
+    arm.castShadow = true;
+    addFur(arm, "paw");
     shoulder.add(arm);
     pet.add(shoulder);
     return { shoulder, side };
@@ -177,6 +210,8 @@ export function createNuvari(scene: THREE.Scene, looks: PetLooks, calm: boolean)
     const foot = new THREE.Mesh(pawGeometry, paws);
     foot.scale.set(1.1, 0.72, 1.35);
     foot.position.set(side * 0.36, -1.06, 0.26);
+    foot.castShadow = true;
+    addFur(foot, "paw");
     pet.add(foot);
     return foot;
   });
@@ -186,7 +221,7 @@ export function createNuvari(scene: THREE.Scene, looks: PetLooks, calm: boolean)
   const seed = new THREE.Group();
   const seedMaterial = new THREE.MeshStandardMaterial({ color: palette.glow, emissive: palette.glow, emissiveIntensity: 0.75, roughness: 0.35 });
   seed.add(new THREE.Mesh(starGeometry(0.17), seedMaterial));
-  const seedGlow = glowSprite(palette.glow, 1.15, 0.55);
+  const seedGlow = glowSprite(palette.glow, 1.15, 0.35);
   seed.add(seedGlow);
   pet.add(seed);
 
@@ -236,6 +271,7 @@ export function createNuvari(scene: THREE.Scene, looks: PetLooks, calm: boolean)
       gem.scale.set(0.75, 2.2 - Math.abs(i - 2) * 0.35, 0.75);
       crown.add(gem);
     }
+    fuse([crown]);
   }
   seed.add(crown);
 
@@ -246,69 +282,6 @@ export function createNuvari(scene: THREE.Scene, looks: PetLooks, calm: boolean)
     scene.add(star);
     return star;
   }) : [];
-
-  // ---- Island and sky ----
-
-  const island = new THREE.Group();
-  island.position.y = ISLAND_TOP;
-  const rock = new THREE.Mesh(islandGeometry(random), new THREE.MeshStandardMaterial({ color: "#4a3a86", roughness: 0.9, flatShading: true }));
-  const mossMap = mossTexture(palette.accent, palette.glow, random);
-  const mossGeometry = new THREE.SphereGeometry(1.62, 48, 12, 0, Math.PI * 2, 0, Math.PI / 2);
-  const mossPosition = mossGeometry.getAttribute("position");
-  const mossUv = mossGeometry.getAttribute("uv");
-  for (let i = 0; i < mossUv.count; i++) {
-    mossUv.setXY(i, mossPosition.getX(i) / 3.24 + 0.5, mossPosition.getZ(i) / 3.24 + 0.5);
-  }
-  const moss = new THREE.Mesh(mossGeometry, new THREE.MeshStandardMaterial({
-    map: mossMap, emissive: 0xffffff, emissiveMap: mossMap, emissiveIntensity: 0.3, roughness: 0.95,
-  }));
-  moss.scale.y = 0.075;
-  moss.position.y = -0.03;
-  const shadow = new THREE.Mesh(new THREE.CircleGeometry(1.2, 40), new THREE.MeshBasicMaterial({
-    map: glowMap, color: "#0c0524", transparent: true, opacity: 0.75, depthWrite: false,
-  }));
-  shadow.rotation.x = -Math.PI / 2;
-  shadow.position.y = 0.125;
-  island.add(rock, moss, shadow);
-  const shard = new THREE.ConeGeometry(0.1, 0.5, 5);
-  const shardMaterials = [palette.accent, palette.glow].map((hex) => new THREE.MeshPhysicalMaterial({
-    color: hex, emissive: hex, emissiveIntensity: 0.35, roughness: 0.15, flatShading: true,
-  }));
-  for (const [angle, count] of [[2.5, 3], [0.45, 2], [4.0, 2]]) {
-    for (let i = 0; i < count; i++) {
-      const gem = new THREE.Mesh(shard, shardMaterials[i % 2]);
-      const at = angle + (i - 1) * 0.13;
-      const length = 0.6 + random() * 0.7;
-      gem.position.set(Math.cos(at) * 1.36, 0.08 + length * 0.16, Math.sin(at) * 1.36);
-      gem.rotation.set(Math.sin(at) * 0.35, random() * 3, -Math.cos(at) * 0.35 + (random() - 0.5) * 0.3);
-      gem.scale.set(1, length, 1);
-      island.add(gem);
-    }
-  }
-  scene.add(island);
-
-  const aura = glowSprite(palette.accent, 6.2, 0.2);
-  aura.position.set(0, 0, -2.2);
-  const auraWarm = glowSprite(palette.bottom, 4.6, 0.22);
-  auraWarm.position.set(0.9, -0.5, -2);
-  scene.add(aura, auraWarm);
-
-  const skyStars = Array.from({ length: 26 }, () => {
-    const star = glowSprite("#ffffff", 0.08 + Math.random() * 0.14, 1, sparkleMap);
-    star.position.set((Math.random() - 0.5) * 8, (Math.random() - 0.45) * 6, -2.5 - Math.random() * 1.5);
-    star.userData = { phase: Math.random() * 6.28, speed: 0.6 + Math.random() * 1.4 };
-    scene.add(star);
-    return star;
-  });
-
-  // ---- Light ----
-
-  scene.add(new THREE.HemisphereLight("#e6dcff", "#5a3aa0", 1.25));
-  const sun = new THREE.DirectionalLight("#fff3fb", 1.9);
-  sun.position.set(-2.5, 4, 5);
-  const back = new THREE.DirectionalLight(palette.accent, 2.4);
-  back.position.set(3, 2.5, -4);
-  scene.add(sun, back);
 
   // ---- Effects ----
 
@@ -351,24 +324,48 @@ export function createNuvari(scene: THREE.Scene, looks: PetLooks, calm: boolean)
   // ---- Movement ----
 
   let time = 0;
-  let current: PetState["action"] = null;
+  let current: { type: PetAction } | null = null;
   let started = 0;
   let step = 0;
   let nextBlink = 2;
+  const toys = calm ? null : createToys(scene, palette, looks.id, (at) => {
+    world.water.ripple(at.x, at.z);
+    burst(at, 8, 1.1);
+  });
+  const run = fixedSteps();
+  const furSpring = new Spring(120, 9);
+  const [velocity, lastVelocity, lastPosition] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  const [push, target] = [new THREE.Vector3(), new THREE.Vector3()];
+  let moved = false;
   const eased = { eye: 1, happyEye: 0, mouth: 0, smile: 1, droop: 0, arms: 0, sad: 0, glow: 1, lookX: 0, lookY: 0, sit: 0 };
   const worldPoint = new THREE.Vector3();
   /** How far the movements go. People who ask for less motion get gentle ones. */
   const motion = calm ? 0.25 : 1;
 
-  return function update(delta: number, state: PetState) {
+  const configure = (quality: Quality) => {
+    world.configure(quality);
+    for (const coat of coats) {
+      const layers = coat === coats[0] ? quality.fur : Math.ceil(quality.fur / 2);
+      coat.visible = layers > 0;
+      coat.count = Math.max(layers, 1);
+      const shells = coat.geometry.getAttribute("aShell");
+      for (let i = 0; i < layers; i++) shells.setX(i, (i + 1) / layers);
+      shells.needsUpdate = true;
+    }
+  };
+
+  /** Moves everything, and returns how fast the pet goes, from 0 to 1. */
+  const update = (delta: number, state: PetState) => {
     const dt = Math.min(delta, 0.05);
     time += dt;
     uniforms.uTime.value = time;
 
-    if (state.action !== current) {
-      current = state.action;
+    const action = isEggAction(state.action) ? null : state.action;
+    if (action !== current) {
+      current = action;
       started = time;
       step = 0;
+      if (current?.type === "play") toys?.rain(4);
     }
     const type = current && time - started < DURATION[current.type] ? current.type : null;
     const p = type ? (time - started) / DURATION[type] : 0;
@@ -397,7 +394,7 @@ export function createNuvari(scene: THREE.Scene, looks: PetLooks, calm: boolean)
       squash += (hop - 0.45) * 0.14 * strength * motion;
       turn = calm ? 0 : easeInOut(between(p, 0.22, 0.78)) * Math.PI * 2;
       Object.assign(goal, { happyEye: 1, smile: 1.25, arms: 1, droop: -0.35, glow: 1.3, sad: 0 });
-      every(8, () => burst(pet.position.clone().setY(ISLAND_TOP + 0.4), 5, 1.5));
+      every(8, () => burst(pet.position.clone().setY(GROUND + 0.3), 5, 1.5));
     } else if (type === "exercise") {
       const angle = easeInOut(p) * Math.PI * 4;
       x = Math.sin(angle) * 1.05 * strength * motion;
@@ -443,6 +440,12 @@ export function createNuvari(scene: THREE.Scene, looks: PetLooks, calm: boolean)
     // It sits down on the island to sleep.
     y = lerp(y, ISLAND_TOP + 0.13 + 1.2 * size, eased.sit);
     pet.position.set(x, y, z);
+    if (moved && dt > 0) velocity.copy(pet.position).sub(lastPosition).divideScalar(dt);
+    moved = true;
+    lastPosition.copy(pet.position);
+    // A body that speeds up leaves its loose parts behind.
+    push.copy(lastVelocity).sub(velocity).divideScalar(Math.max(dt, 0.004)).clampLength(0, 45);
+    lastVelocity.copy(velocity);
     pet.rotation.set(-eased.lookY * 0.1, turn + eased.lookX * 0.22, lean);
     // Grows into place when it first appears, or after a new stage.
     const appear = calm ? 1 : 1 - Math.exp(-time * 4) * Math.cos(time * 9);
@@ -466,11 +469,23 @@ export function createNuvari(scene: THREE.Scene, looks: PetLooks, calm: boolean)
     smile.visible = !mouth.visible;
     smile.scale.set(1, Math.abs(eased.smile) < 0.15 ? 0.15 * Math.sign(eased.smile || 1) : eased.smile, 1);
 
-    for (const bend of bends) {
-      const flap = bend.kind === "wing" ? Math.sin(time * (type === "exercise" ? 9 : 2.4)) * 0.22 * motion : 0;
-      bend.uDroop.value = bend.kind === "tail" ? -Math.sin(time * 1.8) * 0.1 : eased.droop * (bend.kind === "ear" ? 0.75 : 0.35) + flap;
-      bend.uSway.value = bend.kind === "tail" ? Math.sin(time * (joyful ? 5 : 1.8)) * 0.12 * motion : -x * 0.12 - Math.sin(turn) * 0.1;
-    }
+    const loose = push.multiplyScalar(motion * 0.55);
+    run(dt, (seconds) => {
+      for (const { kind, spring } of bends) {
+        if (kind === "tail") {
+          target.set(Math.sin(time * (joyful ? 5 : 1.8)) * 0.14 * motion, Math.sin(time * 1.8) * 0.1, 0);
+        } else {
+          const flap = kind === "wing" ? Math.sin(time * (type === "exercise" ? 9 : 2.4)) * 0.26 * motion : 0;
+          target.set(0, -eased.droop * (kind === "ear" ? 0.75 : 0.35) - flap, 0);
+        }
+        spring.step(seconds, target, loose);
+        spring.value.clampLength(0, 0.95);
+      }
+      furSpring.step(seconds, target.set(Math.sin(time * 1.1) * 0.12, -0.4, 0), loose);
+    });
+    fur.uPull.value.copy(furSpring.value).clampLength(0, 1.6);
+    toys?.update(dt, pet, velocity);
+    world.update(dt, pet.position);
     for (const { shoulder, side } of arms) {
       shoulder.rotation.z = side * (0.25 + eased.arms * (1.9 + Math.sin(time * 11 + side) * 0.18 * motion));
     }
@@ -490,16 +505,6 @@ export function createNuvari(scene: THREE.Scene, looks: PetLooks, calm: boolean)
       star.position.set(Math.cos(angle) * 2.05, 0.15 - Math.sin(angle) * 1.4, Math.sin(angle) * 1.5);
     });
 
-    island.position.y = ISLAND_TOP + Math.sin(time * 0.8) * 0.02;
-    const height = pet.position.y - (ISLAND_TOP + 1.2);
-    shadow.position.set(x, 0.135, z);
-    shadow.scale.setScalar(clamp(1.05 - height * 0.28, 0.5, 1.1));
-    shadow.material.opacity = clamp(0.8 - height * 0.35, 0.25, 0.8);
-    aura.material.opacity = 0.1 + eased.glow * 0.13;
-    for (const star of skyStars) {
-      star.material.opacity = 0.35 + 0.55 * Math.abs(Math.sin(time * star.userData.speed + star.userData.phase));
-    }
-
     for (const particle of particles) {
       if (!particle.sprite.visible) continue;
       particle.age += dt;
@@ -507,8 +512,16 @@ export function createNuvari(scene: THREE.Scene, looks: PetLooks, calm: boolean)
       if (life >= 1) { particle.sprite.visible = false; continue; }
       particle.velocity.y -= particle.gravity * dt;
       particle.sprite.position.addScaledVector(particle.velocity, dt);
+      const at = particle.sprite.position;
+      if (particle.gravity && at.y < GROUND + 0.05 && particle.velocity.y < 0 && Math.hypot(at.x, at.z) < ISLAND_RADIUS) {
+        particle.velocity.y *= -0.5;
+      }
       particle.sprite.scale.setScalar(particle.size * (0.5 + 0.7 * Math.sin(Math.PI * Math.min(1, life + 0.2))));
       particle.sprite.material.opacity = Math.min(1, life * 8) * (1 - life);
     }
+
+    return clamp(velocity.length() / 6 + Math.abs(turn && !calm && type === "play" && p > 0.22 && p < 0.78 ? 0.6 : 0), 0, 1) * motion;
   };
+
+  return { configure, update };
 }

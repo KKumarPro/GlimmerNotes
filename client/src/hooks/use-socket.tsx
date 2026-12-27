@@ -48,7 +48,12 @@ export function SocketProvider({ children }: { children: ReactNode }) {
           }
           break;
         case "pet":
-          refresh("/api/pet", "/api/friends", "/api/dashboard");
+          refresh("/api/pet", "/api/pet/partners", "/api/friends", "/api/dashboard");
+          if (event.notice) toast({ title: "Your pet", description: event.notice });
+          break;
+        case "memory":
+          refresh("/api/memories", "/api/friends", "/api/dashboard");
+          toast({ title: "A new star in your universe", description: `${event.from} shared a memory: ${event.title}` });
           break;
         case "game":
           refresh("/api/games", "/api/friends", "/api/dashboard");

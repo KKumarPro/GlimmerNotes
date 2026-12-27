@@ -15,6 +15,11 @@ interface ChatMessage {
   timestamp: Date;
 }
 
+const OPEN_EVENT = "glimmer:open-assistant";
+
+/** Opens the assistant from anywhere on a page that has it. */
+export const openAssistant = () => window.dispatchEvent(new Event(OPEN_EVENT));
+
 export function ChatBot() {
   const { user } = useAuth();
   const [isOpen, setIsOpen] = useState(false);
@@ -58,6 +63,12 @@ export function ChatBot() {
       setMessages(prev => [...prev, errorMessage]);
     }
   });
+
+  useEffect(() => {
+    const open = () => setIsOpen(true);
+    window.addEventListener(OPEN_EVENT, open);
+    return () => window.removeEventListener(OPEN_EVENT, open);
+  }, []);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });

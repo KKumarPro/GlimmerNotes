@@ -4,7 +4,6 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Link } from "wouter";
 import { Heart, Sparkles, Users, Star, Rocket, Globe, Target, Award } from "lucide-react";
-import Snowfall from "react-snowfall";
 
 
 export default function About() {
@@ -61,7 +60,6 @@ export default function About() {
   return (
     <Layout>
       <div className="py-12">
-        <Snowfall color="#82C3D9"/>
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
           {/* Header */}
           <motion.div
@@ -213,8 +211,8 @@ export default function About() {
               <Card className="glassmorphism text-center" data-testid="stat-users">
                 <CardContent className="p-6">
                   <Globe className="w-12 h-12 mx-auto text-primary mb-4" />
-                  <div className="text-2xl font-bold text-foreground mb-1">3 games</div>
-                  <p className="text-sm text-muted-foreground">To play against your friends</p>
+                  <div className="text-2xl font-bold text-foreground mb-1">13 games</div>
+                  <p className="text-sm text-muted-foreground">To play together</p>
                 </CardContent>
               </Card>
               

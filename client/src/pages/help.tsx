@@ -6,7 +6,6 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Link } from "wouter";
-import Snowfall from "react-snowfall";
 
 import { 
   Search, 
@@ -43,7 +42,7 @@ export default function Help() {
       faqs: [
         {
           question: "How do I create a new memory?",
-          answer: "Navigate to the Memory Orb page and click 'Add New Memory'. Fill in the title and description, then click 'Create Memory'. Your memory will appear as a star in your cosmic universe."
+          answer: "Navigate to the Memory Orb page and click 'Add New Memory'. Fill in the title and description, then click 'Create Memory'. You can also click one of the faint stars in your universe, and the memory will shine right there."
         },
         {
           question: "Why can't I see my memories as stars?",
@@ -51,7 +50,7 @@ export default function Help() {
         },
         {
           question: "Can I make my memories private?",
-          answer: "They already are. Only you can see the memories in your universe."
+          answer: "Yes. Every memory is private unless you share it. Under 'Who can see it?' you choose only you, one friend, or all your friends. Shared memories appear in their universe too."
         }
       ]
     },
@@ -61,16 +60,20 @@ export default function Help() {
       color: "from-accent to-primary",
       faqs: [
         {
+          question: "When does my egg hatch?",
+          answer: "An egg takes 4 days. Keep it warm every 8 hours, and it hatches sooner, down to 3 days. When it's ready, press 'Hatch it' and give your pet a name."
+        },
+        {
           question: "How do I care for my cosmic pet?",
-          answer: "Use the action buttons to feed, play, exercise, or let your pet sleep. Each action affects your pet's happiness, energy, and bond levels differently."
+          answer: "Use the action buttons to feed, play, exercise, or let your pet sleep. Each action affects your pet's health, happiness, energy, and bond differently."
         },
         {
           question: "What happens if I don't care for my pet?",
-          answer: "Your pet waits patiently for you. Playing and exercise use up its energy, so let it eat and sleep too. When its bond is full, it reaches a new level, and at levels 3 and 6 it grows into a new form!"
+          answer: "It gets hungry and lonely. After a few days alone it becomes poorly and stops growing until you feed it and let it rest. It is never lost, though. With good care its bond fills up, it reaches new levels, and at levels 3 and 6 it grows into a new form!"
         },
         {
-          question: "How do I invite a friend to co-care for my pet?",
-          answer: "Click 'Invite Co-Care Partner' on your pet page and enter your friend's username. From then on you both look after the same pet."
+          question: "How do I choose a Co-Care Partner?",
+          answer: "Open the list under 'Co-Care Partner' on your pet page and choose your best friend. From then on you both look after the same pet. When you both care for it on the same day, it grows faster."
         }
       ]
     },
@@ -85,7 +88,15 @@ export default function Help() {
         },
         {
           question: "What are friendship streaks?",
-          answer: "Friendship streaks track consecutive days of interaction between you and your friends. Chat, play games, or care for pets together to maintain your streak!"
+          answer: "Friendship streaks track consecutive days of interaction between you and your friends. Chat, share memories, play games, or care for a pet together to keep your streak!"
+        },
+        {
+          question: "What is the friendship score?",
+          answer: "Everything you do together earns points, up to 60 a day: messages, shared memories, games, pet care and streaks. With them you grow from New Stars to Good Friends, Close Friends, Best Friends and Soulmates."
+        },
+        {
+          question: "How does my own day streak work?",
+          answer: "Just come online. Every day in a row adds one. If you miss a day, it starts again."
         },
         {
           question: "Can I remove a friend?",
@@ -104,7 +115,7 @@ export default function Help() {
         },
         {
           question: "Are my messages private?",
-          answer: "Only you and the friend you're chatting with can open a conversation. Messages are deleted after 24 hours."
+          answer: "Only you and the friend you're chatting with can open a conversation. Every message is deleted 24 hours after it was sent."
         },
         {
           question: "Can I create group chats?",
@@ -119,11 +130,15 @@ export default function Help() {
       faqs: [
         {
           question: "What games can I play with friends?",
-          answer: "Currently available: Cosmic Tic-Tac-Toe, Stellar Rock-Paper-Scissors, and Cosmic Cards. More games are being added regularly!"
+          answer: "Thirteen, all inside Glimmer: How Well Do You Know Me?, Doodle Guess, This or That, Mind Meld, Truth or Dare, Secret Word, Starfall Four, Constellation Boxes, Twin Stars, Nova Flip, Cosmic Tic-Tac-Toe, Stellar Rock-Paper-Scissors and Cosmic Cards."
         },
         {
           question: "How do I challenge a friend to a game?",
           answer: "Go to the Games Hub, choose a friend, and pick a game. They'll be notified if they're online, and the game waits for them if they're not."
+        },
+        {
+          question: "Can we play on one device?",
+          answer: "Yes! In the Games Hub, choose 'Two of us on this device'. When something is secret, Glimmer tells you when to pass the device on."
         },
         {
           question: "Can I play multiple games at once?",
@@ -169,7 +184,6 @@ export default function Help() {
   return (
     <Layout>
       <div className="py-12">
-        <Snowfall color="#82C3D9"/>
         <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
           {/* Header */}
           <motion.div

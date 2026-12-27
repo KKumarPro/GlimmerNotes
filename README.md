@@ -37,6 +37,21 @@ Settings are optional in development. Copy `.env.example` to `.env` to change th
 
 ---
 
+## 3D graphics
+
+The pet, the Memory Orb and the game room share one small engine in `client/src/graphics`:
+
+| File | What it does |
+| --- | --- |
+| `noise.ts`, `surface.ts` | Procedural noise, and the normal, roughness and ambient occlusion maps made from it |
+| `sky.ts` | A nebula painted into a high dynamic range sky that also lights the scene |
+| `water.ts`, `motes.ts` | A lake with planar reflections, and floating particles |
+| `effects.ts` | Glow, light shafts, motion blur and colour grading |
+| `physics.ts` | Gravity, bouncing, rolling and springs |
+| `quality.ts` | Four quality levels. "Automatic" times the drawing and picks one; people can change it on the Account page |
+
+Everything is made by code. The only picture is `client/public/nebula.webp`, a still of the same sky for the other pages.
+
 ## Core Features
 
 ### ✨ Real-Time Social Interaction
@@ -45,22 +60,30 @@ Settings are optional in development. Copy `.env.example` to `.env` to change th
 - Friendship-based access control (only accepted friends can interact)
 
 ### 🌠 Memory Orb Universe
-- Users can share memories represented as stars in a 3D universe
+- Every memory becomes a small world in a 3D universe. Faint stars wait for new ones
+- A memory is private, or shared with one friend or all friends, and then shines in their universe too
+- The dashboard brings back one older memory each day
 - Each memory contributes to a growing personal constellation
 - AI-generated insights based on recent memories
 
 ### 🐾 Virtual Pet (Shared Co-Care System)
-- Each user owns a Nuvari, an original creature made for Glimmer: petal ears, a floating seed star and a galaxy in its belly. It is drawn entirely in code (`client/src/components/pet/`)
+- Every new user gets an egg, which hatches after 4 days, or 3 when it is kept warm
+- Out comes a Nuvari, an original creature made for Glimmer: petal ears, a floating seed star and a galaxy in its belly. It is drawn entirely in code (`client/src/components/pet/`)
 - Every pet has its own colours and star freckles, reacts to each kind of care, and grows at levels 3 and 6
-- Users can assign **one accepted friend** as a *Co-Care Partner*
+- Users choose **one accepted friend** from a list as their *Co-Care Partner*. When both care for the pet within a day, it grows faster
 - A shared pet is maintained by both users (single pet, shared state)
-- Pet stats include happiness, energy, bond, and mood. A full bond raises the pet's level
+- Pet stats include health, happiness, energy, bond, and mood. They drop when nobody cares for it, but a pet is never lost. A full bond raises its level
 - Actions by either user affect the same pet in real time
 
 ### 🔥 Friendship Streaks & Activity Tracking
-- Daily activity tracking to encourage consistent engagement
-- Friendship streak logic based on consecutive interactions
+- Day streak: being online is enough. Days follow each person's own time zone
+- Friendship streaks and scores: messages, shared memories, games and pet care earn points, up to 60 a day, from New Stars to Soulmates (`shared/friendship.ts`)
+- Dashboard with a graph of the last two weeks, missed days, and things to do today
 - Activity feed for recent actions (memories, pet care, interactions)
+
+### 🎮 Games for Two
+- 13 games, all inside Glimmer: against a friend from afar, or together on one device
+- The rules are in `shared/rules/`. The server checks every move and hides what a player must not see
 
 ### 🤖 AI-Powered Features
 - Cosmic Assistant chatbot for guidance and interaction
@@ -81,7 +104,6 @@ Settings are optional in development. Copy `.env.example` to `.env` to change th
 - **shadcn/ui** and **Radix UI** for accessible components
 - **Framer Motion** for animations
 - **Three.js** for 3D graphics (Memory Orb & pet visuals)
-- **react-snowfall** for ambient visual effects
 
 ---
 
@@ -99,8 +121,10 @@ Settings are optional in development. Copy `.env.example` to `.env` to change th
 - **Drizzle ORM** for type-safe schema and queries
 
 #### Key Tables
-- `users` — authentication, counts, streaks
-- `friends` — friendship relationships & status
+- `users` — authentication, counts, streaks, time zone
+- `avatars` — uploaded profile pictures
+- `daily_stats` — what each user did on each day
+- `friends` — friendship relationships, status, streaks and scores
 - `pets` — virtual pet state (shared ownership supported)
 - `chat_messages` — ephemeral messages with timestamps
 - `memories` — user memories with 3D metadata
@@ -114,7 +138,7 @@ Settings are optional in development. Copy `.env.example` to `.env` to change th
 
 - Chat messages are automatically deleted after **24 hours**
 - Expired messages are never shown, and the server deletes them every hour
-- Ensures storage remains clean and scalable
+- Finished games are deleted after 7 days, the activity feed after 90 days and daily numbers after 120 days, so the database stays small
 
 ---
 

@@ -1,9 +1,9 @@
 import { Link, useLocation } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
 import { Button } from "@/components/ui/button";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { PersonAvatar } from "@/components/PersonAvatar";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Sparkles, Menu, LogOut, Settings, ShieldCheck } from "lucide-react";
+import { Menu, LogOut, Settings, ShieldCheck } from "lucide-react";
 import { motion } from "framer-motion";
 import { useState } from "react";
 
@@ -19,6 +19,7 @@ export function Navbar() {
     { href: "/friends", label: "Friends" },
     { href: "/chat", label: "Chat" },
     { href: "/games", label: "Games" },
+    { href: "/features", label: "Features" },
   ];
 
   const isActive = (path: string) =>
@@ -92,11 +93,7 @@ export function Navbar() {
                   whileHover={{ scale: 1.1 }}
                   transition={{ type: "spring", stiffness: 400, damping: 10 }}
                 >
-                  <Avatar className="w-8 h-8 bg-gradient-to-r from-accent to-primary cursor-pointer" data-testid="avatar-user">
-                    <AvatarFallback className="bg-transparent text-white text-sm font-medium">
-                      {user?.displayName?.[0] || user?.username?.[0] || "U"}
-                    </AvatarFallback>
-                  </Avatar>
+                  <PersonAvatar person={user} className="w-8 h-8 text-sm font-medium cursor-pointer" />
                 </motion.button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="glassmorphism border-border/50" data-testid="dropdown-user">
@@ -115,12 +112,6 @@ export function Navbar() {
                     Admin
                   </Link>
                 </DropdownMenuItem>}
-                <DropdownMenuItem asChild>
-                  <Link href="/features" data-testid="link-features">
-                    <Sparkles className="w-4 h-4 mr-2" />
-                    Features
-                  </Link>
-                </DropdownMenuItem>
                 <DropdownMenuItem
                   onClick={() => logoutMutation.mutate()}
                   className="text-destructive"

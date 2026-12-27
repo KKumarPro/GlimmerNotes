@@ -9,6 +9,7 @@ export async function cleanUp() {
     storage.deleteExpiredChatMessages(),
     storage.deleteOldRequests(),
     storage.deleteExpiredSessions(),
+    storage.deleteOldHistory(),
   ]);
   if (messages > 0) log("Deleted expired chat messages", { messages });
 }

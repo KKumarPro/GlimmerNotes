@@ -1,23 +1,47 @@
+import { FRIENDSHIP_POINTS, pointsLeftToday } from "@shared/friendship";
 import {
   type Activity, type ChatMessage, type ContactMessage, type Conversation, type Friend, type FriendWithDetails,
   type Game, type InsertActivity, type InsertGame, type InsertMemory, type InsertUser,
-  type Memory, type Pet, type User, type UserSummary,
-  activities, chatMessages, contactMessages, friends, games, handledRequests, memories, pets,
+  type DailyStats, type Memory, type MemoryWithAuthor, type Pet, type User, type UserSummary,
+  activities, avatars, chatMessages, contactMessages, dailyStats, friends, games, handledRequests, memories, pets,
   sessions, users,
 } from "@shared/schema";
-import { nextStreak, visibleStreak } from "@shared/streaks";
-import { and, count, desc, eq, gt, inArray, lt, ne, or, sql } from "drizzle-orm";
+import { dayOf, daysBetween, nextStreak, visibleStreak } from "@shared/streaks";
+import { and, count, desc, eq, exists, gt, gte, inArray, lt, ne, or, sql } from "drizzle-orm";
 import { db } from "./db";
+import { newEgg } from "./pets";
 
 /** Chats are ephemeral: messages disappear after 24 hours. */
 const CHAT_LIFETIME_MS = 24 * 60 * 60 * 1000;
 const chatCutoff = () => new Date(Date.now() - CHAT_LIFETIME_MS);
+const DAY_MS = 24 * 60 * 60 * 1000;
+const daysAgo = (days: number) => new Date(Date.now() - days * DAY_MS);
 
 const summaryColumns = {
   id: users.id,
   username: users.username,
   displayName: users.displayName,
+  avatar: users.avatar,
 };
+
+/** The two friends of a friendship may live in different time zones. Its days follow the first one's. */
+const friendshipTimezone = sql<string>`(select u.timezone from users u where u.id = ${friends.userId})`;
+
+/** Memories that `userId` may see: their own, and what friends share with them. */
+const memoriesFor = (userId: string) =>
+  or(
+    eq(memories.userId, userId),
+    and(
+      or(eq(memories.isPublic, true), eq(memories.sharedWithId, userId)),
+      exists(db.select({ one: sql`1` }).from(friends).where(and(
+        eq(friends.status, "accepted"),
+        or(
+          and(eq(friends.userId, memories.userId), eq(friends.friendId, userId)),
+          and(eq(friends.friendId, memories.userId), eq(friends.userId, userId)),
+        ),
+      ))),
+    ),
+  );
 
 const friendshipBetween = (a: string, b: string) =>
   or(
@@ -66,11 +90,11 @@ class DatabaseStorage {
     return user;
   }
 
-  /** Creates the user together with their first pet. */
+  /** Creates the user together with the egg of their first pet. */
   async createUser(values: InsertUser): Promise<User> {
     return db.transaction(async (tx) => {
       const [user] = await tx.insert(users).values(values).returning();
-      await tx.insert(pets).values({ userId: user.id });
+      await tx.insert(pets).values({ userId: user.id, ...newEgg() });
       return user;
     });
   }
@@ -82,6 +106,25 @@ class DatabaseStorage {
   async setDisplayName(id: string, displayName: string): Promise<User> {
     const [user] = await db.update(users).set({ displayName }).where(eq(users.id, id)).returning();
     return user;
+  }
+
+  /** `photo` is only given for an uploaded picture. */
+  async setAvatar(userId: string, avatar: string | null, photo?: { type: string; data: string }): Promise<User> {
+    return db.transaction(async (tx) => {
+      const [user] = await tx.update(users).set({ avatar }).where(eq(users.id, userId)).returning();
+      if (photo) {
+        await tx.insert(avatars).values({ userId, ...photo })
+          .onConflictDoUpdate({ target: avatars.userId, set: photo });
+      } else {
+        await tx.delete(avatars).where(eq(avatars.userId, userId));
+      }
+      return user;
+    });
+  }
+
+  async getAvatarPhoto(userId: string) {
+    const [photo] = await db.select().from(avatars).where(eq(avatars.userId, userId));
+    return photo;
   }
 
   /** Logs a user out everywhere except in the given session. */
@@ -98,7 +141,7 @@ class DatabaseStorage {
 
   /** Everything stored about a user, for them to download. */
   async exportUser(userId: string) {
-    const [friendRows, memoryRows, petRows, messageRows, gameRows, activityRows] = await Promise.all([
+    const [friendRows, memoryRows, petRows, messageRows, gameRows, activityRows, dayRows, photo] = await Promise.all([
       this.getFriends(userId),
       db.select().from(memories).where(eq(memories.userId, userId)).orderBy(memories.createdAt),
       db.select().from(pets).where(or(eq(pets.userId, userId), eq(pets.coCarerId, userId))),
@@ -112,10 +155,13 @@ class DatabaseStorage {
         player1Id: games.player1Id, player2Id: games.player2Id, createdAt: games.createdAt,
       }).from(games).where(or(eq(games.player1Id, userId), eq(games.player2Id, userId))),
       db.select().from(activities).where(eq(activities.userId, userId)).orderBy(activities.createdAt),
+      this.getDailyStats(userId, "2000-01-01"),
+      this.getAvatarPhoto(userId),
     ]);
     return {
       friends: friendRows, memories: memoryRows, pets: petRows,
       messages: messageRows, games: gameRows, activities: activityRows,
+      days: dayRows, profilePicture: photo ? `data:${photo.type};base64,${photo.data}` : null,
     };
   }
 
@@ -134,9 +180,12 @@ class DatabaseStorage {
           .set({ friendsCount: sql`greatest(coalesce(${users.friendsCount}, 0) - 1, 0)` })
           .where(inArray(users.id, friendIds));
       }
-      await tx.update(pets).set({ coCarerId: null }).where(eq(pets.coCarerId, userId));
+      await tx.update(pets).set({ coCarerId: null, partnerCaredAt: null }).where(eq(pets.coCarerId, userId));
       await tx.delete(pets).where(eq(pets.userId, userId));
       await tx.delete(memories).where(eq(memories.userId, userId));
+      await tx.update(memories).set({ sharedWithId: null }).where(eq(memories.sharedWithId, userId));
+      await tx.delete(avatars).where(eq(avatars.userId, userId));
+      await tx.delete(dailyStats).where(eq(dailyStats.userId, userId));
       await tx.delete(activities).where(eq(activities.userId, userId));
       await tx.delete(chatMessages)
         .where(or(eq(chatMessages.senderId, userId), eq(chatMessages.receiverId, userId)));
@@ -148,27 +197,55 @@ class DatabaseStorage {
     });
   }
 
-  /** Logs something the user did and keeps their daily streak going. */
-  async recordActivity(activity: InsertActivity): Promise<void> {
-    await this.logActivity(activity);
-    await this.touchUserStreak(activity.userId);
-  }
-
-  /** Adds to the activity feed only, for things that happened to the user. */
+  /** Adds to the activity feed. */
   async logActivity(activity: InsertActivity): Promise<void> {
     await db.insert(activities).values(activity);
   }
 
-  async touchUserStreak(userId: string): Promise<void> {
-    const user = await this.getUser(userId);
-    if (!user) return;
-    const now = new Date();
-    const currentStreak = nextStreak(user.currentStreak ?? 0, user.lastActive, now);
-    await db.update(users).set({
-      currentStreak,
-      longestStreak: Math.max(user.longestStreak ?? 0, currentStreak),
-      lastActive: now,
-    }).where(eq(users.id, userId));
+  /** Being online is enough to keep the daily streak going. */
+  async markOnline(userId: string, timezone: string, now = new Date()): Promise<User | undefined> {
+    return db.transaction(async (tx) => {
+      // A page sends several requests at once. They take turns, so a day counts once.
+      const [user] = await tx.select().from(users).where(eq(users.id, userId)).for("update");
+      if (!user) return undefined;
+      const currentStreak = nextStreak(user.currentStreak ?? 0, user.lastActive, now, timezone);
+      const [updated] = await tx.update(users).set({
+        currentStreak,
+        longestStreak: Math.max(user.longestStreak ?? 0, currentStreak),
+        lastActive: now,
+        timezone,
+      }).where(eq(users.id, userId)).returning();
+      await tx.insert(dailyStats).values({ userId, day: dayOf(now, timezone) }).onConflictDoNothing();
+      return updated;
+    });
+  }
+
+  /** Counts something the user did today. */
+  async countToday(user: { id: string; timezone: string }, what: "messages" | "memories" | "care" | "games"): Promise<void> {
+    await db.insert(dailyStats).values({ userId: user.id, day: dayOf(new Date(), user.timezone), [what]: 1 })
+      .onConflictDoUpdate({
+        target: [dailyStats.userId, dailyStats.day],
+        set: { [what]: sql`${dailyStats[what]} + 1` },
+      });
+  }
+
+  async getDailyStats(userId: string, since: string): Promise<DailyStats[]> {
+    const rows = await db.select().from(dailyStats)
+      .where(and(eq(dailyStats.userId, userId), gte(dailyStats.day, since)))
+      .orderBy(dailyStats.day);
+    return rows.map(({ userId: _, ...stats }) => stats);
+  }
+
+  /** Old entries would fill the database without anyone ever seeing them. */
+  async deleteOldHistory(): Promise<void> {
+    await Promise.all([
+      db.delete(activities).where(lt(activities.createdAt, daysAgo(90))),
+      db.delete(dailyStats).where(lt(dailyStats.day, daysAgo(120).toISOString().slice(0, 10))),
+      db.delete(games).where(or(
+        and(ne(games.status, "active"), lt(games.createdAt, daysAgo(7))),
+        lt(games.createdAt, daysAgo(60)),
+      )),
+    ]);
   }
 
   async getActivities(userId: string, limit: number): Promise<Activity[]> {
@@ -190,12 +267,37 @@ class DatabaseStorage {
     });
   }
 
-  async getMemories(userId: string, limit: number, offset = 0): Promise<Memory[]> {
-    return db.select().from(memories)
-      .where(eq(memories.userId, userId))
+  /** Their own memories, and those that friends shared with them. */
+  async getMemories(userId: string, limit: number, offset = 0): Promise<MemoryWithAuthor[]> {
+    const rows = await db.select({ memory: memories, author: summaryColumns }).from(memories)
+      .innerJoin(users, eq(users.id, memories.userId))
+      .where(memoriesFor(userId))
       .orderBy(desc(memories.createdAt), desc(memories.id))
       .limit(limit)
       .offset(offset);
+    return rows.map(({ memory, author }) => ({ ...memory, author }));
+  }
+
+  /** Only what they wrote themselves, for the assistant. */
+  async getOwnMemories(userId: string, limit: number): Promise<Memory[]> {
+    return db.select().from(memories).where(eq(memories.userId, userId))
+      .orderBy(desc(memories.createdAt)).limit(limit);
+  }
+
+  async getMemory(id: string, userId: string): Promise<MemoryWithAuthor | undefined> {
+    const [row] = await db.select({ memory: memories, author: summaryColumns }).from(memories)
+      .innerJoin(users, eq(users.id, memories.userId))
+      .where(and(eq(memories.id, id), memoriesFor(userId)));
+    return row && { ...row.memory, author: row.author };
+  }
+
+  /** One older memory to look back on: the same one all day, another one tomorrow. */
+  async getMemoryToRemember(userId: string, day: string): Promise<MemoryWithAuthor | undefined> {
+    const [row] = await db.select({ id: memories.id }).from(memories)
+      .where(and(memoriesFor(userId), lt(memories.createdAt, daysAgo(1))))
+      .orderBy(sql`md5(${memories.id} || ${day})`)
+      .limit(1);
+    return row && this.getMemory(row.id, userId);
   }
 
   async countMemories(userId: string): Promise<number> {
@@ -220,14 +322,14 @@ class DatabaseStorage {
   // ---- Friends ----
 
   async getFriends(userId: string): Promise<Omit<FriendWithDetails, "online">[]> {
-    const rows = await db.select({ friendship: friends, friend: summaryColumns })
+    const rows = await db.select({ friendship: friends, friend: summaryColumns, timezone: friendshipTimezone })
       .from(friends)
       .innerJoin(users, otherUserOf(userId))
       .orderBy(users.username);
     const now = new Date();
-    return rows.map(({ friendship, friend }) => ({
+    return rows.map(({ friendship, friend, timezone }) => ({
       ...friendship,
-      streakCount: visibleStreak(friendship.streakCount ?? 0, friendship.lastInteraction, now),
+      streakCount: visibleStreak(friendship.streakCount ?? 0, friendship.lastInteraction, now, timezone),
       friend,
     }));
   }
@@ -295,7 +397,7 @@ class DatabaseStorage {
         await tx.update(users)
           .set({ friendsCount: sql`greatest(coalesce(${users.friendsCount}, 0) - 1, 0)` })
           .where(or(eq(users.id, friend.userId), eq(users.id, friend.friendId)));
-        await tx.update(pets).set({ coCarerId: null }).where(or(
+        await tx.update(pets).set({ coCarerId: null, partnerCaredAt: null }).where(or(
           and(eq(pets.userId, friend.userId), eq(pets.coCarerId, friend.friendId)),
           and(eq(pets.userId, friend.friendId), eq(pets.coCarerId, friend.userId)),
         ));
@@ -304,14 +406,26 @@ class DatabaseStorage {
     });
   }
 
-  async touchFriendStreak(a: string, b: string): Promise<void> {
-    const friendship = await this.getFriendship(a, b);
-    if (!friendship) return;
-    const now = new Date();
-    await db.update(friends).set({
-      streakCount: nextStreak(friendship.streakCount ?? 0, friendship.lastInteraction, now),
-      lastInteraction: now,
-    }).where(eq(friends.id, friendship.id));
+  /** Two friends did something together: their streak goes on and their score grows. */
+  async strengthenFriendship(a: string, b: string, points: number, now = new Date()): Promise<void> {
+    await db.transaction(async (tx) => {
+      const [row] = await tx.select({ friendship: friends, timezone: friendshipTimezone }).from(friends)
+        .where(friendshipBetween(a, b)).for("update");
+      if (row?.friendship.status !== "accepted") return;
+      const { friendship, timezone } = row;
+      const { lastInteraction } = friendship;
+      const before = friendship.streakCount ?? 0;
+      const streakCount = nextStreak(before, lastInteraction, now, timezone);
+      const sameDay = lastInteraction !== null && daysBetween(lastInteraction, now, timezone) <= 0;
+      const earnedToday = sameDay ? friendship.pointsToday : 0;
+      const earned = pointsLeftToday(earnedToday, points + (streakCount > before ? FRIENDSHIP_POINTS.streak : 0));
+      await tx.update(friends).set({
+        streakCount,
+        lastInteraction: now,
+        points: friendship.points + earned,
+        pointsToday: earnedToday + earned,
+      }).where(eq(friends.id, friendship.id));
+    });
   }
 
   // ---- Pets ----
@@ -326,6 +440,33 @@ class DatabaseStorage {
       .orderBy(sql`case when ${pets.coCarerId} = ${userId} then 0 else 1 end`)
       .limit(1);
     return pet;
+  }
+
+  /** Which of these people already look after a pet with someone. */
+  async getCoCarers(userIds: string[]): Promise<Set<string>> {
+    if (userIds.length === 0) return new Set();
+    const rows = await db.select({ userId: pets.userId, coCarerId: pets.coCarerId }).from(pets).where(and(
+      sql`${pets.coCarerId} is not null`,
+      or(inArray(pets.userId, userIds), inArray(pets.coCarerId, userIds)),
+    ));
+    return new Set(rows.flatMap((row) => [row.userId, row.coCarerId!]));
+  }
+
+  /** Makes two people look after the first one's pet. Returns why not, if it isn't possible. */
+  async sharePet(ownerId: string, partnerId: string): Promise<string | null> {
+    return db.transaction(async (tx) => {
+      // Two people choosing each other at the same moment take turns.
+      await tx.select({ id: users.id }).from(users)
+        .where(inArray(users.id, [ownerId, partnerId])).orderBy(users.id).for("update");
+      const shared = await tx.select().from(pets).where(and(
+        sql`${pets.coCarerId} is not null`,
+        or(inArray(pets.userId, [ownerId, partnerId]), inArray(pets.coCarerId, [ownerId, partnerId])),
+      ));
+      if (shared.some((pet) => pet.userId === ownerId || pet.coCarerId === ownerId)) return "You already share a pet with someone";
+      if (shared.length > 0) return "They already share a pet with someone";
+      await tx.update(pets).set({ coCarerId: partnerId, partnerCaredAt: null }).where(eq(pets.userId, ownerId));
+      return null;
+    });
   }
 
   /** Locks the pet while `change` runs, so two carers cannot overwrite each other. */

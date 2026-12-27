@@ -1,5 +1,6 @@
 import { useMemo, useState, useRef } from "react";
-import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useSearch } from "wouter";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import { Layout } from "@/components/Layout";
 import { ConfirmButton } from "@/components/ConfirmButton";
@@ -15,18 +16,21 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { apiRequest } from "@/lib/queryClient";
+import { useAuth } from "@/hooks/use-auth";
 import { useToast } from "@/hooks/use-toast";
+import { PersonAvatar, personName } from "@/components/PersonAvatar";
 import { ContentSkeleton, ErrorState } from "@/components/PageStates";
 import { compressPhoto, splitPhoto, withPhoto } from "@/lib/photos";
-import { Sparkles, Plus, Star, Image as ImageIcon, FileText, Trash2, X } from "lucide-react";
-import type { Memory } from "@shared/schema";
-import Snowfall from "react-snowfall";
+import { Sparkles, Plus, Star, Image as ImageIcon, FileText, Lock, Trash2, Users, X } from "lucide-react";
+import type { FriendWithDetails, MemoryWithAuthor } from "@shared/schema";
 
 
 const createMemorySchema = z.object({
   title: z.string().trim().min(1, "Title is required").max(200, "Title is too long"),
   content: z.string().trim().min(1, "Description is required").max(10_000, "Description is too long"),
   type: z.enum(["text", "photo"]),
+  /** Nobody else, every friend, or the id of one friend. */
+  shareWith: z.string(),
 });
 
 type CreateMemoryData = z.infer<typeof createMemorySchema>;
@@ -36,19 +40,43 @@ const PAGE_SIZE = 12;
 export default function MemoryOrb() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const [selectedMemory, setSelectedMemory] = useState<Memory | null>(null);
+  const { user } = useAuth();
+  // The dashboard links here with one memory already chosen.
+  const linkedId = new URLSearchParams(useSearch()).get("memory");
+  const [chosenMemory, setSelectedMemory] = useState<MemoryWithAuthor | null>(null);
+  const [linkedClosed, setLinkedClosed] = useState(false);
+  /** The free star that was clicked, where the new memory will shine. */
+  const [place, setPlace] = useState<{ x: number; y: number; z: number } | null>(null);
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const [previewImage, setPreviewImage] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const { data, isLoading, error, hasNextPage, fetchNextPage, isFetchingNextPage } = useInfiniteQuery({
     queryKey: ["/api/memories"],
-    queryFn: async ({ pageParam }): Promise<Memory[]> =>
+    queryFn: async ({ pageParam }): Promise<MemoryWithAuthor[]> =>
       (await apiRequest("GET", `/api/memories?limit=${PAGE_SIZE}&offset=${pageParam}`)).json(),
     initialPageParam: 0,
     getNextPageParam: (lastPage, pages) =>
       lastPage.length === PAGE_SIZE ? pages.length * PAGE_SIZE : undefined,
   });
+
+  const { data: linkedMemory } = useQuery<MemoryWithAuthor>({ queryKey: ["/api/memories", linkedId], enabled: Boolean(linkedId) });
+  const { data: friends = [] } = useQuery<FriendWithDetails[]>({ queryKey: ["/api/friends"] });
+  const acceptedFriends = friends.filter((f) => f.status === "accepted");
+  const selectedMemory = chosenMemory ?? (linkedClosed ? null : linkedMemory ?? null);
+  const closeMemory = () => {
+    setSelectedMemory(null);
+    setLinkedClosed(true);
+  };
+
+  /** Who else can see a memory. */
+  const audience = (memory: MemoryWithAuthor) => {
+    if (memory.userId !== user?.id) return `From ${personName(memory.author)}`;
+    if (memory.isPublic) return "Shared with all friends";
+    if (!memory.sharedWithId) return "Only you";
+    const friend = acceptedFriends.find((f) => f.friend.id === memory.sharedWithId)?.friend;
+    return friend ? `Shared with ${personName(friend)}` : "Only you";
+  };
 
   const memories = useMemo(() => data?.pages.flat() ?? [], [data]);
 
@@ -62,7 +90,8 @@ export default function MemoryOrb() {
         title: data.title,
         content: memoryContent,
         type: data.type,
-        starPosition: {
+        shareWith: data.shareWith,
+        starPosition: place ?? {
           x: (Math.random() - 0.5) * 80,
           y: (Math.random() - 0.5) * 80,
           z: (Math.random() - 0.5) * 80,
@@ -70,15 +99,19 @@ export default function MemoryOrb() {
       });
       return response.json();
     },
-    onSuccess: () => {
+    onSuccess: (_memory, { shareWith }) => {
       queryClient.invalidateQueries({ queryKey: ["/api/memories"] });
       queryClient.invalidateQueries({ queryKey: ["/api/dashboard"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/friends"] });
       setCreateDialogOpen(false);
+      setPlace(null);
       setPreviewImage(null);
       form.reset();
       toast({
-        title: "Memory Created",
-        description: "Your memory has been added to the cosmic universe!",
+        title: "A new star is shining ✨",
+        description: shareWith === "nobody"
+          ? "Your memory is safe in your universe."
+          : "Your memory shines in their universe too, and your streak goes on!",
       });
     },
     onError: (error: Error) => {
@@ -95,7 +128,7 @@ export default function MemoryOrb() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/memories"] });
       queryClient.invalidateQueries({ queryKey: ["/api/dashboard"] });
-      setSelectedMemory(null);
+      closeMemory();
       toast({ title: "Memory deleted" });
     },
     onError: (error: Error) => {
@@ -109,6 +142,7 @@ export default function MemoryOrb() {
       title: "",
       content: "",
       type: "text",
+      shareWith: "nobody",
     },
   });
 
@@ -149,7 +183,7 @@ export default function MemoryOrb() {
             transition={{ duration: 0.6 }}
           >
             <h1 className="text-4xl font-bold text-foreground mb-4">Memory Orb Universe</h1>
-            <p className="text-lg text-muted-foreground">Your memories, scattered like stars across the cosmos</p>
+            <p className="text-lg text-muted-foreground">Your memories and those your friends share, scattered like stars across the cosmos</p>
           </motion.div>
 
           <motion.div
@@ -159,8 +193,12 @@ export default function MemoryOrb() {
             transition={{ duration: 0.8 }}
           >
             <Card className="glassmorphism" data-testid="card-memory-orb">
-              <CardContent className="relative p-4 sm:p-8">
-                <MemoryOrb3D memories={memories} onStarClick={setSelectedMemory} />
+              <CardContent className="relative p-3 sm:p-5">
+                <MemoryOrb3D
+                  memories={memories}
+                  onStarClick={(memory) => setSelectedMemory(memory as MemoryWithAuthor)}
+                  onFreeStarClick={(at) => { setPlace(at); setCreateDialogOpen(true); }}
+                />
                 {memories.length === 0 && (
                   <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
                     <div className="text-center">
@@ -184,6 +222,7 @@ export default function MemoryOrb() {
               setCreateDialogOpen(open);
               if (!open) {
                 setPreviewImage(null);
+                setPlace(null);
                 form.reset();
               }
             }}>
@@ -316,6 +355,42 @@ export default function MemoryOrb() {
                         </FormItem>
                       )}
                     />
+                    <FormField
+                      control={form.control}
+                      name="shareWith"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>Who can see it?</FormLabel>
+                          <Select onValueChange={field.onChange} value={field.value}>
+                            <FormControl>
+                              <SelectTrigger className="bg-input border-border text-foreground" data-testid="select-share-with">
+                                <SelectValue />
+                              </SelectTrigger>
+                            </FormControl>
+                            <SelectContent className="glassmorphism border-border/50">
+                              <SelectItem value="nobody">
+                                <span className="flex items-center"><Lock className="w-4 h-4 mr-2" />Only me</span>
+                              </SelectItem>
+                              {acceptedFriends.length > 0 && (
+                                <SelectItem value="friends">
+                                  <span className="flex items-center"><Users className="w-4 h-4 mr-2" />All my friends</span>
+                                </SelectItem>
+                              )}
+                              {acceptedFriends.map(({ friend }) => (
+                                <SelectItem key={friend.id} value={friend.id}>
+                                  <span className="flex items-center">
+                                    <PersonAvatar person={friend} className="w-5 h-5 mr-2 text-[10px]" />
+                                    Only {personName(friend)}
+                                  </span>
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                          <p className="text-xs text-muted-foreground">Sharing a memory keeps your streak with a friend alive.</p>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
                     <Button 
                       type="submit" 
                       className="w-full bg-gradient-to-r from-primary to-accent hover:from-primary/90 hover:to-accent/90"
@@ -389,8 +464,12 @@ export default function MemoryOrb() {
                         <p className="text-muted-foreground line-clamp-3">
                           {text}
                         </p>
-                        <div className="mt-4 text-xs text-muted-foreground">
-                          {memory.createdAt ? new Date(memory.createdAt).toLocaleDateString() : ''}
+                        <div className="mt-4 flex items-center justify-between gap-3 text-xs text-muted-foreground">
+                          <span>{memory.createdAt ? new Date(memory.createdAt).toLocaleDateString() : ''}</span>
+                          <span className="flex items-center gap-2 min-w-0" data-testid={`memory-audience-${index}`}>
+                            {memory.userId !== user?.id && <PersonAvatar person={memory.author} className="w-5 h-5 text-[10px]" />}
+                            <span className="truncate">{audience(memory)}</span>
+                          </span>
                         </div>
                       </CardContent>
                     </Card>
@@ -413,7 +492,7 @@ export default function MemoryOrb() {
             </div>
           )}
 
-          <Dialog open={!!selectedMemory} onOpenChange={() => setSelectedMemory(null)}>
+          <Dialog open={!!selectedMemory} onOpenChange={closeMemory}>
             <DialogContent className="glassmorphism border-border/50 max-w-lg" aria-describedby={undefined} data-testid="dialog-memory-detail">
               <DialogHeader>
                 <DialogTitle className="text-foreground flex items-center">
@@ -437,8 +516,12 @@ export default function MemoryOrb() {
                   {selectedMemory && splitPhoto(selectedMemory.content).text}
                 </p>
                 <div className="flex items-center justify-between gap-4 text-sm text-muted-foreground">
-                  <span>Created: {selectedMemory?.createdAt && new Date(selectedMemory.createdAt).toLocaleString()}</span>
-                  <ConfirmButton
+                  <span>
+                    {selectedMemory && audience(selectedMemory)}
+                    <br />
+                    {selectedMemory?.createdAt && new Date(selectedMemory.createdAt).toLocaleString()}
+                  </span>
+                  {selectedMemory?.userId === user?.id && <ConfirmButton
                     title="Delete this memory?"
                     description="Its star will leave your universe for good."
                     action="Delete"
@@ -448,7 +531,7 @@ export default function MemoryOrb() {
                       <Trash2 className="w-4 h-4 mr-2" />
                       Delete
                     </Button>
-                  </ConfirmButton>
+                  </ConfirmButton>}
                 </div>
               </div>
             </DialogContent>

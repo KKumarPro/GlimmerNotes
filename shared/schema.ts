@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, varchar, integer, timestamp, boolean, json, index, primaryKey } from "drizzle-orm/pg-core";
+import { pgTable, text, varchar, integer, timestamp, boolean, date, json, index, primaryKey } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
@@ -15,9 +15,31 @@ export const users = pgTable("users", {
   memoriesCount: integer("memories_count").default(0),
   friendsCount: integer("friends_count").default(0),
   petLevel: integer("pet_level").default(1),
+  /** "preset:3", "photo:<version>" with the photo in `avatars`, or empty for the first letter. */
+  avatar: text("avatar"),
+  /** Where their day begins and ends. The browser reports it. */
+  timezone: text("timezone").notNull().default("UTC"),
   lastActive: timestamp("last_active").defaultNow(),
   createdAt: timestamp("created_at").defaultNow(),
 });
+
+export const avatars = pgTable("avatars", {
+  userId: varchar("user_id").primaryKey().references(() => users.id),
+  type: text("type").notNull(),
+  /** The picture in base64. Browsers shrink it to a few kilobytes first. */
+  data: text("data").notNull(),
+});
+
+// What someone did on each day, for the graph on the dashboard. A day without
+// a row is a day they missed.
+export const dailyStats = pgTable("daily_stats", {
+  userId: varchar("user_id").notNull().references(() => users.id),
+  day: date("day", { mode: "string" }).notNull(),
+  messages: integer("messages").notNull().default(0),
+  memories: integer("memories").notNull().default(0),
+  care: integer("care").notNull().default(0),
+  games: integer("games").notNull().default(0),
+}, (t) => [primaryKey({ columns: [t.userId, t.day] })]);
 
 export const memories = pgTable("memories", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
@@ -26,9 +48,15 @@ export const memories = pgTable("memories", {
   content: text("content"),
   type: text("type").notNull(), // text, image, video
   starPosition: json("star_position").$type<{x: number, y: number, z: number}>(),
+  /** Shared with every friend. */
   isPublic: boolean("is_public").default(false),
+  /** Or shared with this friend only. */
+  sharedWithId: varchar("shared_with_id").references(() => users.id),
   createdAt: timestamp("created_at").defaultNow(),
-}, (t) => [index("memories_user_created_idx").on(t.userId, t.createdAt)]);
+}, (t) => [
+  index("memories_user_created_idx").on(t.userId, t.createdAt),
+  index("memories_shared_with_idx").on(t.sharedWithId),
+]);
 
 export const friends = pgTable("friends", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
@@ -36,6 +64,9 @@ export const friends = pgTable("friends", {
   friendId: varchar("friend_id").notNull().references(() => users.id),
   status: text("status").notNull().default("pending"), // pending, accepted, blocked
   streakCount: integer("streak_count").default(0),
+  points: integer("points").notNull().default(0),
+  /** Only a limited number of points counts per day. */
+  pointsToday: integer("points_today").notNull().default(0),
   lastInteraction: timestamp("last_interaction").defaultNow(),
   createdAt: timestamp("created_at").defaultNow(),
 }, (t) => [
@@ -53,6 +84,14 @@ export const pets = pgTable("pets", {
   energy: integer("energy").default(50),
   bond: integer("bond").default(30),
   mood: text("mood").default("Neutral"),
+  health: integer("health").notNull().default(100),
+  /** An egg can hatch from this moment. Empty once the pet is out. */
+  hatchesAt: timestamp("hatches_at"),
+  lastWarmed: timestamp("last_warmed"),
+  /** When happiness, energy and health were last worked out. */
+  statsAt: timestamp("stats_at").notNull().defaultNow(),
+  ownerCaredAt: timestamp("owner_cared_at"),
+  partnerCaredAt: timestamp("partner_cared_at"),
   coCarerId: varchar("co_carer_id")
   .references(() => users.id),
   lastFed: timestamp("last_fed"),
@@ -139,6 +178,8 @@ export const insertUserSchema = createInsertSchema(users).omit({
   memoriesCount: true,
   friendsCount: true,
   petLevel: true,
+  avatar: true,
+  timezone: true,
   lastActive: true,
   createdAt: true,
 });
@@ -180,7 +221,7 @@ export type User = typeof users.$inferSelect;
 /** A user as sent to their own browser: never includes the password hash. */
 export type PublicUser = Omit<User, "password">;
 /** What other people may see about a user. */
-export type UserSummary = Pick<User, "id" | "username" | "displayName">;
+export type UserSummary = Pick<User, "id" | "username" | "displayName" | "avatar">;
 export type InsertUser = z.infer<typeof insertUserSchema>;
 export type Memory = typeof memories.$inferSelect;
 export type InsertMemory = z.infer<typeof insertMemorySchema>;
@@ -210,6 +251,26 @@ export interface Conversation {
 
 export interface PetWithPartner extends Pet {
   coCarePartner: UserSummary | null;
+  /** Set until the pet has hatched. */
+  egg: { ready: boolean; canWarmAt: Date | null } | null;
+  /** Both carers looked after it within a day, so its bond grows faster. */
+  togetherBonus: boolean;
+}
+
+/** A friend who could look after the pet too. */
+export interface PartnerCandidate extends UserSummary {
+  available: boolean;
+}
+
+export interface MemoryWithAuthor extends Memory {
+  author: UserSummary;
+}
+
+export type DailyStats = Omit<typeof dailyStats.$inferSelect, "userId">;
+
+/** One day in the graph. */
+export interface DashboardDay extends DailyStats {
+  status: "online" | "missed" | "today" | "before";
 }
 
 export interface DashboardData {
@@ -218,6 +279,14 @@ export interface DashboardData {
   friends: number;
   petLevel: number;
   activities: Activity[];
+  days: DashboardDay[];
+  pet: PetWithPartner | null;
+  /** The strongest friendships first. */
+  closest: FriendWithDetails[];
+  /** An older memory to look back on. */
+  remember: MemoryWithAuthor | null;
+  gamesWaiting: number;
+  requestsWaiting: number;
 }
 
 export type ContactMessage = typeof contactMessages.$inferSelect;

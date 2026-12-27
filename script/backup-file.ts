@@ -1,11 +1,11 @@
-import { count, getTableColumns, gt } from "drizzle-orm";
+import { count, getTableColumns, sql } from "drizzle-orm";
 import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
 import { createReadStream, createWriteStream } from "fs";
 import { Readable } from "stream";
 import { pipeline } from "stream/promises";
 import { createGunzip, createGzip } from "zlib";
 import {
-  activities, chatMessages, contactMessages, friends, games, memories, pets, users,
+  activities, avatars, chatMessages, contactMessages, dailyStats, friends, games, memories, pets, users,
 } from "../shared/schema";
 import type { db as Database } from "../server/db";
 
@@ -14,9 +14,11 @@ import type { db as Database } from "../server/db";
 // Login sessions are left out, so people log in again after a restore.
 
 // Users come first because every other table points to them.
-const TABLES = { users, memories, friends, pets, chatMessages, games, activities, contactMessages };
+const TABLES = { users, avatars, dailyStats, memories, friends, pets, chatMessages, games, activities, contactMessages };
 type TableName = keyof typeof TABLES;
 const NAMES = Object.keys(TABLES) as TableName[];
+/** What makes a row unique, where that isn't its id. */
+const KEYS: Partial<Record<TableName, string[]>> = { avatars: ["userId"], dailyStats: ["userId", "day"] };
 
 const FORMAT = "glimmer-backup-1";
 const BATCH = 100;
@@ -31,15 +33,18 @@ export async function writeBackup(db: typeof Database, file: string): Promise<Co
       yield JSON.stringify({ format: FORMAT, createdAt: new Date() }) + "\n";
       for (const name of NAMES) {
         const table = TABLES[name] as PgTable;
-        const id = (TABLES[name] as unknown as { id: PgColumn }).id;
+        const keys = KEYS[name] ?? ["id"];
+        const columns = keys.map((key) => (getTableColumns(table) as Record<string, PgColumn>)[key]);
         counts[name] = 0;
-        let last = "";
+        let last: string[] | undefined;
         while (true) {
-          const rows = await tx.select().from(table).where(gt(id, last)).orderBy(id).limit(BATCH);
+          const rows = await tx.select().from(table)
+            .where(last && sql`(${sql.join(columns, sql`, `)}) > (${sql.join(last.map((value) => sql`${value}`), sql`, `)})`)
+            .orderBy(...columns).limit(BATCH);
           for (const row of rows) yield JSON.stringify([name, row]) + "\n";
           counts[name] += rows.length;
           if (rows.length < BATCH) break;
-          last = rows[rows.length - 1].id as string;
+          last = keys.map((key) => rows[rows.length - 1][key] as string);
         }
       }
       yield JSON.stringify({ counts }) + "\n";

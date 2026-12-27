@@ -5,7 +5,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { asc } from "drizzle-orm";
-import { chatMessages, friends, games, memories, pets, users } from "@shared/schema";
+import { avatars, chatMessages, dailyStats, friends, games, memories, pets, users } from "@shared/schema";
 import { closeDatabase, db } from "../server/db";
 import { storage } from "../server/storage";
 import { restoreBackup, writeBackup } from "../script/backup-file";
@@ -24,6 +24,8 @@ const everything = async () => ({
   memories: await db.select().from(memories).orderBy(asc(memories.id)),
   messages: await db.select().from(chatMessages),
   games: await db.select().from(games),
+  avatars: await db.select().from(avatars),
+  days: await db.select().from(dailyStats).orderBy(asc(dailyStats.day)),
 });
 
 const emptyDatabase = async () => {
@@ -41,6 +43,10 @@ test("backup: everything comes back exactly, and only into an empty database", a
   for (let i = 0; i < 205; i++) {
     await storage.createMemory({ userId: a.id, title: `m${i}`, content: "x", type: "text", starPosition: { x: i, y: 0.5, z: -1 } });
   }
+  await storage.setAvatar(a.id, "photo:1", { type: "image/webp", data: "UklGRg==" });
+  await db.insert(dailyStats).values(Array.from({ length: 130 }, (_, i) => ({
+    userId: a.id, day: new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10), messages: i,
+  })));
   const original = await everything();
   const counts = await writeBackup(db, file);
   assert.equal(counts.memories, 205);

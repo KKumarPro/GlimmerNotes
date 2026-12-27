@@ -18,10 +18,15 @@ async function throwIfNotOk(res: Response) {
   throw new ApiError(res.status, message);
 }
 
+/** So that the server knows when a new day begins for this person. */
+const TIMEZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
 async function request(url: string, init: RequestInit): Promise<Response> {
   let res: Response;
   try {
-    res = await fetch(url, { credentials: "include", signal: AbortSignal.timeout(30_000), ...init });
+    res = await fetch(url, {
+      credentials: "include", signal: AbortSignal.timeout(30_000), ...init, headers: { "X-Timezone": TIMEZONE, ...init.headers },
+    });
   } catch (error) {
     throw new ApiError(0, error instanceof DOMException && error.name === "TimeoutError"
       ? "Glimmer is taking too long to answer. Please try again."
