@@ -118,6 +118,10 @@ export default function Help() {
           answer: "Go to the Chat page, select a friend from your conversation list, and start typing! Messages are delivered in real-time."
         },
         {
+          question: "How do I get notifications?",
+          answer: "The bell at the top shows everything new. Open it and press 'Notify me even when Glimmer is closed' to hear from your friends on your phone or computer too. On an iPhone, first tap Share and 'Add to Home Screen', and open Glimmer from there."
+        },
+        {
           question: "Are my messages private?",
           answer: "Only you and the friend you're chatting with can open a conversation. Every message is deleted 24 hours after it was sent."
         },
@@ -139,6 +143,10 @@ export default function Help() {
         {
           question: "How do I challenge a friend to a game?",
           answer: "Go to the Games Hub, choose a friend, and pick a game. They'll be notified if they're online, and the game waits for them if they're not."
+        },
+        {
+          question: "How do I know what my friend is doing in a game?",
+          answer: "Below the name of the game you see whether they are there, thinking or typing. Write to them in the chat box next to the board. If they're away, press 'Nudge' to remind them."
         },
         {
           question: "Can we play on one device?",

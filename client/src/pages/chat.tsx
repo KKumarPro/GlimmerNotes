@@ -1,36 +1,25 @@
-import { useEffect, useRef, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useLocation, useParams } from "wouter";
 import { motion } from "framer-motion";
-import { ArrowLeft, MessageCircle, Send, Timer, Users, WifiOff } from "lucide-react";
-import type { ChatMessage, Conversation } from "@shared/schema";
+import { MessageCircle, Users, WifiOff } from "lucide-react";
+import type { Conversation } from "@shared/schema";
+import { ChatWindow } from "@/components/ChatWindow";
 import { Layout } from "@/components/Layout";
 import { ErrorState } from "@/components/PageStates";
 import { PersonAvatar, personName } from "@/components/PersonAvatar";
-import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useAuth } from "@/hooks/use-auth";
-import { addChatMessage, useSocket } from "@/hooks/use-socket";
-import { useToast } from "@/hooks/use-toast";
-import { apiRequest } from "@/lib/queryClient";
+import { useNotifications } from "@/hooks/use-notifications";
+import { useSocket } from "@/hooks/use-socket";
 import { cn } from "@/lib/utils";
-
-const PENDING = "pending-";
-const HOUR_MS = 60 * 60_000;
-const LIFETIME_MS = 24 * HOUR_MS;
-
-const expiresIn = (message: ChatMessage, now: number) =>
-  message.createdAt ? new Date(message.createdAt).getTime() + LIFETIME_MS - now : LIFETIME_MS;
-
-/** "5h left", or "20 min left" */
-const leftText = (ms: number) => (ms >= HOUR_MS ? `${Math.floor(ms / HOUR_MS)}h left` : `${Math.max(1, Math.ceil(ms / 60_000))} min left`);
 
 function ConversationList({ selectedId, onSelect }: { selectedId?: string; onSelect: (id: string) => void }) {
   const { data: conversations, isLoading, error } = useQuery<Conversation[]>({
     queryKey: ["/api/friends/conversations"],
   });
+  const { typing } = useSocket();
+  const { unread } = useNotifications();
+  const unreadFrom = (friendId: string) => unread.find(({ link }) => link === `/chat/${friendId}`)?.count ?? 0;
 
   if (isLoading) {
     return (
@@ -71,152 +60,17 @@ function ConversationList({ selectedId, onSelect }: { selectedId?: string; onSel
               {personName(friend)}
             </span>
             <span className="block text-xs text-muted-foreground truncate">
-              {lastMessage?.content ?? "Say hello!"}
+              {typing.has(friend.id) ? "typing..." : lastMessage?.content ?? "Say hello!"}
             </span>
           </span>
+          {unreadFrom(friend.id) > 0 && friend.id !== selectedId && (
+            <span className="min-w-5 h-5 px-1 rounded-full bg-accent text-white text-xs font-bold flex items-center justify-center" data-testid={`chat-unread-${index}`}>
+              {unreadFrom(friend.id)}
+            </span>
+          )}
         </button>
       ))}
     </div>
-  );
-}
-
-function ChatWindow({ conversation, onBack }: { conversation: Conversation; onBack: () => void }) {
-  const { user } = useAuth();
-  const { toast } = useToast();
-  const queryClient = useQueryClient();
-  const { friend, online } = conversation;
-  const [draft, setDraft] = useState("");
-  const listRef = useRef<HTMLDivElement>(null);
-  const queryKey = ["/api/chat", friend.id];
-
-  const { data: loaded, isLoading, error } = useQuery<ChatMessage[]>({ queryKey });
-  // Messages also disappear from a page that stays open.
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(timer);
-  }, []);
-  const messages = loaded?.filter((message) => expiresIn(message, now) > 0);
-  const latestId = messages?.at(-1)?.id;
-
-  const sendMutation = useMutation({
-    mutationFn: async ({ content }: { content: string; pendingId: string }): Promise<ChatMessage> =>
-      (await apiRequest("POST", `/api/chat/${friend.id}`, { content })).json(),
-    // Show the message right away, and swap in the saved one when it arrives.
-    onMutate: async ({ content, pendingId }) => {
-      await queryClient.cancelQueries({ queryKey });
-      addChatMessage(friend.id, {
-        id: pendingId, senderId: user!.id, receiverId: friend.id, content,
-        type: "text", roomId: null, createdAt: new Date(),
-      });
-    },
-    onSuccess: (message, { pendingId }) => addChatMessage(friend.id, message, pendingId),
-    onError: (sendError, { content, pendingId }) => {
-      queryClient.setQueryData<ChatMessage[]>(queryKey, (all) => all?.filter((m) => m.id !== pendingId));
-      setDraft((current) => current || content);
-      toast({ title: "Message not sent", description: sendError.message, variant: "destructive" });
-    },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ["/api/friends/conversations"] }),
-  });
-
-  useEffect(() => {
-    listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" });
-  }, [latestId]);
-
-  const send = (event: React.FormEvent) => {
-    event.preventDefault();
-    const content = draft.trim();
-    if (!content || !messages) return;
-    sendMutation.mutate({ content, pendingId: `${PENDING}${Date.now()}` });
-    setDraft("");
-  };
-
-  return (
-    <>
-      <CardHeader className="border-b border-border/50 p-4">
-        <div className="flex items-center gap-3">
-          <Button variant="ghost" size="sm" className="lg:hidden p-2" onClick={onBack} aria-label="Back to conversations">
-            <ArrowLeft className="w-4 h-4" />
-          </Button>
-          <PersonAvatar person={friend} online={online} />
-          <div>
-            <p className="font-medium text-foreground" data-testid="text-chat-partner">{personName(friend)}</p>
-            <p className="text-sm text-muted-foreground" data-testid="text-presence">{online ? "Online" : "Offline"}</p>
-          </div>
-          <p className="ml-auto text-xs text-muted-foreground flex items-center gap-1" title="Messages disappear 24 hours after they were sent">
-            <Timer className="w-3.5 h-3.5" /> 24h
-          </p>
-        </div>
-      </CardHeader>
-
-      <div ref={listRef} className="flex-1 min-h-0 p-4 overflow-y-auto space-y-4" data-testid="messages-container">
-        {isLoading && (
-          <div className="space-y-4" role="status" aria-label="Loading">
-            <Skeleton className="h-12 w-48 rounded-2xl" />
-            <Skeleton className="h-12 w-56 rounded-2xl ml-auto" />
-          </div>
-        )}
-        {error && <ErrorState error={error} />}
-        {messages?.length === 0 && (
-          <div className="text-center py-8">
-            <MessageCircle className="w-12 h-12 mx-auto text-muted-foreground mb-4" />
-            <p className="text-muted-foreground">Start a conversation!</p>
-            <p className="text-xs text-muted-foreground mt-2">Messages disappear after 24 hours</p>
-          </div>
-        )}
-        {messages?.map((message, index) => {
-          const isOwn = message.senderId === user?.id;
-          const isPending = message.id.startsWith(PENDING);
-          return (
-            <div
-              key={message.id}
-              className={cn("flex", isOwn ? "justify-end" : "justify-start")}
-              data-testid={`message-${index}`}
-            >
-              <div
-                className={cn(
-                  "max-w-[80%] sm:max-w-xs p-3 rounded-2xl transition-opacity",
-                  isOwn
-                    ? "bg-gradient-to-r from-primary to-accent text-white rounded-tr-sm"
-                    : "bg-muted text-foreground rounded-tl-sm",
-                  isPending && "opacity-60",
-                )}
-              >
-                <p className="text-sm whitespace-pre-wrap break-words">{message.content}</p>
-                <p className="text-xs opacity-70 mt-1">
-                  {isPending ? "Sending..." : message.createdAt && new Date(message.createdAt).toLocaleTimeString([], {
-                    hour: "2-digit",
-                    minute: "2-digit",
-                  })}
-                  {!isPending && ` · ${leftText(expiresIn(message, now))}`}
-                </p>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
-      <form onSubmit={send} className="p-4 border-t border-border/50 flex gap-3">
-        <Input
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          maxLength={2000}
-          aria-label="Message"
-          placeholder="Type a cosmic message..."
-          className="flex-1 bg-input border-border text-foreground"
-          data-testid="input-message"
-        />
-        <Button
-          type="submit"
-          disabled={!draft.trim()}
-          aria-label="Send"
-          className="bg-gradient-to-r from-primary to-accent hover:from-primary/90 hover:to-accent/90 glow-button"
-          data-testid="button-send"
-        >
-          <Send className="w-4 h-4" />
-        </Button>
-      </form>
-    </>
   );
 }
 
@@ -265,7 +119,7 @@ export default function Chat() {
             data-testid="card-chat-window"
           >
             {selected ? (
-              <ChatWindow key={selected.friend.id} conversation={selected} onBack={() => navigate("/chat")} />
+              <ChatWindow key={selected.friend.id} friend={selected.friend} online={selected.online} onBack={() => navigate("/chat")} />
             ) : (
               <CardContent className="flex-1 flex flex-col items-center justify-center text-center">
                 <MessageCircle className="w-16 h-16 text-muted-foreground mb-4" />

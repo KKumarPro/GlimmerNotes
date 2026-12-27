@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, varchar, integer, timestamp, boolean, date, json, index, primaryKey } from "drizzle-orm/pg-core";
+import { pgTable, text, varchar, integer, timestamp, boolean, date, json, index, primaryKey, uniqueIndex } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
@@ -111,6 +111,8 @@ export const chatMessages = pgTable("chat_messages", {
   roomId: text("room_id"), // for group chats
   content: text("content").notNull(),
   type: text("type").default("text"), // text, image, game_invite
+  /** When the receiver saw it. */
+  readAt: timestamp("read_at"),
   createdAt: timestamp("created_at").defaultNow(),
 }, (t) => [
   index("chat_sender_receiver_idx").on(t.senderId, t.receiverId, t.createdAt),
@@ -140,6 +142,44 @@ export const activities = pgTable("activities", {
   data: json("data"),
   createdAt: timestamp("created_at").defaultNow(),
 }, (t) => [index("activities_user_created_idx").on(t.userId, t.createdAt)]);
+
+// What a user should hear about. Things that belong together, such as several
+// messages from one friend, share a key and are counted in one row.
+export const notifications = pgTable("notifications", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").notNull().references(() => users.id),
+  key: text("key").notNull(),
+  type: text("type").$type<"chat" | "friend" | "game" | "memory" | "pet">().notNull(),
+  /** Who caused it. */
+  actorId: varchar("actor_id").references(() => users.id),
+  /** Continues after the name of the actor, if there is one. */
+  text: text("text").notNull(),
+  /** The page to open. */
+  link: text("link").notNull(),
+  count: integer("count").notNull().default(1),
+  readAt: timestamp("read_at"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex("notifications_user_key_idx").on(t.userId, t.key),
+  index("notifications_user_created_idx").on(t.userId, t.createdAt),
+]);
+
+// Browsers that show notifications while Glimmer is closed. They belong to a
+// login session, so logging out also ends the notifications.
+export const pushSubscriptions = pgTable("push_subscriptions", {
+  endpoint: text("endpoint").primaryKey(),
+  userId: varchar("user_id").notNull().references(() => users.id),
+  sessionId: varchar("session_id").notNull(),
+  p256dh: text("p256dh").notNull(),
+  auth: text("auth").notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (t) => [index("push_subscriptions_user_idx").on(t.userId)]);
+
+// Values that the server makes for itself once, such as its key for push messages.
+export const settings = pgTable("settings", {
+  key: text("key").primaryKey(),
+  value: json("value").notNull(),
+});
 
 export const contactMessages = pgTable("contact_messages", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
@@ -253,7 +293,15 @@ export type InsertGame = z.infer<typeof insertGameSchema>;
 export type Activity = typeof activities.$inferSelect;
 export type InsertActivity = z.infer<typeof insertActivitySchema>;
 
+export type Notification = typeof notifications.$inferSelect;
+export type NewNotification = Pick<Notification, "key" | "type" | "text" | "link">;
+export type PushSubscriptionRow = typeof pushSubscriptions.$inferSelect;
+
 // API response shapes
+export interface NotificationWithActor extends Notification {
+  actor: UserSummary | null;
+}
+
 export interface FriendWithDetails extends Friend {
   friend: UserSummary;
   online: boolean;

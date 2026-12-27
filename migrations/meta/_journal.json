@@ -36,6 +36,13 @@
       "when": 1798380650558,
       "tag": "0004_email_codes",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798385494548,
+      "tag": "0005_notifications",
+      "breakpoints": true
     }
   ]
 }

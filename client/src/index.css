@@ -200,12 +200,16 @@
   from { transform: rotateY(90deg); }
 }
 
+.game-piece-bubble {
+  animation: piece-in 0.3s cubic-bezier(0.2, 1.4, 0.4, 1);
+}
+
 @keyframes piece-in {
   from { transform: scale(1.9); opacity: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .nebula, .star, .game-piece, .star-fall, .twin-face, .disc-flip { animation: none; }
+  .nebula, .star, .game-piece, .star-fall, .twin-face, .disc-flip, .game-piece-bubble { animation: none; }
   .game-tile, .game-card { transition: none; }
 }
 

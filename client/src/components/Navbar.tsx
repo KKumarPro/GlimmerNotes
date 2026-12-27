@@ -1,7 +1,9 @@
 import { Link, useLocation } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
 import { Button } from "@/components/ui/button";
+import { NotificationBell } from "@/components/NotificationBell";
 import { PersonAvatar } from "@/components/PersonAvatar";
+import { useNotifications } from "@/hooks/use-notifications";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Menu, LogOut, Settings, ShieldCheck } from "lucide-react";
 import { motion } from "framer-motion";
@@ -11,6 +13,16 @@ export function Navbar() {
   const { user, logoutMutation } = useAuth();
   const [location] = useLocation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const { unread } = useNotifications();
+  /** The page of a menu entry has news: a number behind its name. */
+  const news = (href: string) => {
+    const count = unread.filter(({ link }) => href !== "/" && link.startsWith(href)).reduce((sum, entry) => sum + entry.count, 0);
+    return count > 0 && (
+      <span className="ml-1.5 inline-flex min-w-4 h-4 px-1 rounded-full bg-accent text-white text-[10px] font-bold items-center justify-center align-middle" data-testid={`news${href.replace("/", "-")}`}>
+        {count > 9 ? "9+" : count}
+      </span>
+    );
+  };
 
   const navLinks = [
     { href: "/", label: "Dashboard" },
@@ -44,7 +56,7 @@ export function Navbar() {
           </Link>
 
           {/* Desktop Navigation */}
-          <div className="hidden md:flex items-center space-x-8">
+          <div className="hidden md:flex items-center space-x-5 lg:space-x-8">
             {user && navLinks.map((link) => (
               <Link key={link.href} href={link.href} data-testid={`link-${link.label.toLowerCase().replace(' ', '-')}`}>
                 <motion.span
@@ -56,19 +68,21 @@ export function Navbar() {
                   whileHover={{ scale: 1.1 }}
                   transition={{ type: "spring", stiffness: 400, damping: 10 }}
                 >
-                  {link.label}
+                  {link.label}{news(link.href)}
                 </motion.span>
               </Link>
             ))}
           </div>
 
           {/* User Profile */}
-          <div className="flex items-center space-x-4">
+          <div className="flex items-center space-x-2 sm:space-x-4">
             {!user && (
               <Button asChild size="sm" data-testid="link-login">
                 <Link href="/auth">Log in</Link>
               </Button>
             )}
+
+            {user && <NotificationBell />}
 
             {/* Mobile Menu Button */}
             {user && <Button
@@ -147,7 +161,7 @@ export function Navbar() {
                     onClick={() => setMobileMenuOpen(false)}
                     data-testid={`mobile-link-${link.label.toLowerCase().replace(' ', '-')}`}
                   >
-                    {link.label}
+                    {link.label}{news(link.href)}
                   </div>
                 </Link>
               ))}

@@ -1,5 +1,6 @@
 import { refreshThrowawayList } from "./email-address";
 import { log, logError } from "./log";
+import { announceReadyEggs } from "./notify";
 import { storage } from "./storage";
 
 const HOUR_MS = 60 * 60_000;
@@ -12,6 +13,8 @@ export async function cleanUp() {
     storage.deleteExpiredSessions(),
     storage.deleteOldHistory(),
     storage.deleteOldEmailCodes(),
+    storage.deleteOldNotifications(),
+    announceReadyEggs(),
   ]);
   if (messages > 0) log("Deleted expired chat messages", { messages });
 }

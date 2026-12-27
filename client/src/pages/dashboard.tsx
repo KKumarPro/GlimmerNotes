@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import { Link } from "wouter";
 import {
-  CheckCircle2, Circle, Gamepad2, Heart, HeartHandshake, Mail, MessageCircle, Sparkles, Star, UserPlus, Users, Zap,
+  BellRing, CheckCircle2, Circle, Gamepad2, Heart, HeartHandshake, Mail, MessageCircle, Sparkles, Star, UserPlus, Users, Zap,
 } from "lucide-react";
 import type { DashboardData, DashboardDay, FriendWithDetails, PetWithPartner } from "@shared/schema";
 import { PET_STAGES, petStage } from "@shared/pets";
@@ -10,6 +10,7 @@ import { ActivityGraph } from "@/components/ActivityGraph";
 import { FriendshipScore } from "@/components/FriendshipScore";
 import { Layout } from "@/components/Layout";
 import { ContentSkeleton, ErrorState } from "@/components/PageStates";
+import { usePush } from "@/components/NotificationBell";
 import { PersonAvatar, personName } from "@/components/PersonAvatar";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -188,6 +189,7 @@ function Remember({ memory, isOwn }: { memory: NonNullable<DashboardData["rememb
 }
 
 export default function Dashboard() {
+  const push = usePush();
   const { data, isLoading, error } = useQuery<DashboardData>({
     queryKey: ["/api/dashboard"],
   });
@@ -224,13 +226,19 @@ export default function Dashboard() {
             <p className="text-lg text-muted-foreground">Your cosmic journey continues...</p>
           </motion.div>
 
-          {waiting.length > 0 && (
+          {(waiting.length > 0 || push.state === "off") && (
             <div className="flex flex-wrap justify-center gap-3 mb-8" data-testid="waiting">
               {waiting.map(({ href, icon, text }) => (
                 <Link key={href} href={href} className="glassmorphism rounded-full px-4 py-2 text-sm text-foreground flex items-center gap-2 hover:bg-muted/40">
                   {icon}{text}
                 </Link>
               ))}
+              {push.state === "off" && (
+                <button type="button" disabled={push.busy} onClick={() => void push.toggle()} data-testid="button-push-hint"
+                  className="glassmorphism rounded-full px-4 py-2 text-sm text-foreground flex items-center gap-2 hover:bg-muted/40">
+                  <BellRing className="w-4 h-4" />Turn on notifications
+                </button>
+              )}
             </div>
           )}
 

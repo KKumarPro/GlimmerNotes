@@ -75,6 +75,11 @@ Everything is made by code. The only picture is `client/public/nebula.webp`, a s
 - Pet stats include health, happiness, energy, bond, and mood. They drop when nobody cares for it, but a pet is never lost. A full bond raises its level
 - Actions by either user affect the same pet in real time
 
+### 🔔 Notifications and live status
+- Messages, invitations, turns, memories and pet news appear in the bell, as numbers in the menu and as pop-ups with a sound (`server/notify.ts`)
+- Web Push reaches phones and computers while Glimmer is closed, but only when nobody is looking at it. The keys are made by the server itself and kept in the database (`server/push.ts`, `client/public/sw.js`)
+- Chats show "typing" and "seen". Games show whether the other player is there, and have a chat box of their own
+
 ### 🔥 Friendship Streaks & Activity Tracking
 - Day streak: being online is enough. Days follow each person's own time zone
 - Friendship streaks and scores: messages, shared memories, games and pet care earn points, up to 60 a day, from New Stars to Soulmates (`shared/friendship.ts`)
@@ -130,6 +135,7 @@ Everything is made by code. The only picture is `client/public/nebula.webp`, a s
 - `memories` — user memories with 3D metadata
 - `activities` — dashboard activity feed
 - `games` — multiplayer game state
+- `notifications`, `push_subscriptions` — news for each user, and the devices that show it
 - `contact_messages` — messages from the contact form
 
 ---

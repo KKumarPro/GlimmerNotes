@@ -13,7 +13,8 @@ import { InvalidMove, applyMove, canPlay, firstTurn, initialState, viewGame } fr
 import { HttpError, authed, handle, limiter } from "./http";
 import { idempotent } from "./idempotency";
 import { PET_ACTIONS, PetNotReady, careFor, hatchEgg, petFacts, viewPet, warmEgg } from "./pets";
-import { isOnline, sendTo, setupRealtime } from "./realtime";
+import { notify, registerNotificationRoutes } from "./notify";
+import { isInGame, isOnline, sendTo, setupRealtime } from "./realtime";
 import { storage } from "./storage";
 
 const text = (label: string, max: number) =>
@@ -125,6 +126,7 @@ export function registerRoutes(app: Express): Server {
   app.use("/api", idempotent);
   registerAccountRoutes(app);
   registerAdminRoutes(app);
+  registerNotificationRoutes(app);
 
   const petLimit = limiter({ minutes: 1, max: 30, message: "Slow down a little and try again in a minute." });
   // One person must not use up the AI quota that everybody shares.
@@ -133,6 +135,10 @@ export function registerRoutes(app: Express): Server {
     limiter({ minutes: 24 * 60, max: 40, message: "You've asked a lot today! Please come back tomorrow." }),
   ];
   const memoryLimit = limiter({ minutes: 60, max: 60, message: "That's a lot of memories at once. Please try again later." });
+  const nudgeLimit = limiter({
+    minutes: 1, max: 1, onlySuccesses: true, message: "You've just reminded them. Give them a minute!",
+    key: (req) => `${req.user?.id}:${req.params.id}`,
+  });
   const contactLimit = limiter({ minutes: 60, max: 5, message: "You've sent several messages already. Please try again later." });
 
   // ---- Memories ----
@@ -166,7 +172,12 @@ export function registerRoutes(app: Express): Server {
       storage.countToday(req.user, "memories"),
       ...friends.map((friend) => storage.strengthenFriendship(req.user.id, friend.id, FRIENDSHIP_POINTS.memory)),
     ]);
-    for (const friend of friends) sendTo(friend.id, { type: "memory", from: nameOf(req.user), title: memory.title });
+    await Promise.all(friends.map((friend) => {
+      sendTo(friend.id, { type: "memory" });
+      return notify(friend.id, req.user, {
+        key: `memory:${memory.id}`, type: "memory", text: `shared a memory: ${memory.title}`, link: `/memory-orb?memory=${memory.id}`,
+      });
+    }));
     const { id, username, displayName, avatar } = req.user;
     res.status(201).json({ ...memory, author: { id, username, displayName, avatar } });
   }));
@@ -185,6 +196,13 @@ export function registerRoutes(app: Express): Server {
   }));
 
   // ---- Friends ----
+
+  /** A request that was answered or taken back is no news any more. */
+  async function forgetFriendNews({ userId, friendId }: { userId: string; friendId: string }) {
+    for (const [reader, actor] of [[userId, friendId], [friendId, userId]]) {
+      if (await storage.deleteNotification(reader, `friend:${actor}`)) sendTo(reader, { type: "read" });
+    }
+  }
 
   app.get("/api/friends", authed(async (req, res) => {
     const friends = await storage.getFriends(req.user.id);
@@ -216,7 +234,10 @@ export function registerRoutes(app: Express): Server {
 
     const friendship = await storage.createFriendRequest(req.user.id, friend.id);
     if (!friendship) throw new HttpError(400, "There is already a request between you two");
-    sendTo(friend.id, { type: "friends", requestFrom: nameOf(req.user) });
+    sendTo(friend.id, { type: "friends" });
+    await notify(friend.id, req.user, {
+      key: `friend:${req.user.id}`, type: "friend", text: "wants to be your friend", link: "/friends",
+    });
     res.status(201).json(friendship);
   }));
 
@@ -233,6 +254,10 @@ export function registerRoutes(app: Express): Server {
         data: { friendshipId: friendship.id },
       })));
     sendTo(friendship.userId, { type: "friends" });
+    await forgetFriendNews(friendship);
+    await notify(friendship.userId, req.user, {
+      key: `friend:${req.user.id}`, type: "friend", text: "accepted your friend request 🎉", link: "/friends",
+    });
     res.json(friendship);
   }));
 
@@ -240,6 +265,7 @@ export function registerRoutes(app: Express): Server {
     const friendship = await storage.removeFriendship(req.params.id, req.user.id);
     if (!friendship) throw new HttpError(404, "Friendship not found");
     const otherId = friendship.userId === req.user.id ? friendship.friendId : friendship.userId;
+    await forgetFriendNews(friendship);
     sendTo(otherId, { type: "friends" });
     sendTo(otherId, { type: "pet" });
     res.sendStatus(204);
@@ -248,11 +274,12 @@ export function registerRoutes(app: Express): Server {
   // ---- Pet ----
 
   /** Caring for a shared pet is something two friends do together. */
-  async function tellPartner(pet: { userId: string; coCarerId: string | null }, user: PublicUser, notice?: string) {
+  async function tellPartner(pet: { userId: string; coCarerId: string | null }, user: PublicUser, news?: string) {
     if (!pet.coCarerId) return;
     const partnerId = pet.coCarerId === user.id ? pet.userId : pet.coCarerId;
     await storage.strengthenFriendship(user.id, partnerId, FRIENDSHIP_POINTS.care);
-    sendTo(partnerId, { type: "pet", notice });
+    sendTo(partnerId, { type: "pet" });
+    if (news) await notify(partnerId, user, { key: "pet", type: "pet", text: news, link: "/pet" });
   }
 
   app.get("/api/pet", authed(async (req, res) => {
@@ -280,7 +307,7 @@ export function registerRoutes(app: Express): Server {
     await Promise.all(carers.map((userId) => storage.logActivity({
       userId, type: "pet_interaction", description: `${pet.name} hatched from its egg!`, data: { action: "hatch" },
     })));
-    await tellPartner(pet, req.user, `Your egg hatched! Say hello to ${pet.name}.`);
+    await tellPartner(pet, req.user, `hatched your egg! Say hello to ${pet.name} 🐣`);
     res.json(await petWithPartner(req.user.id));
   }));
 
@@ -327,7 +354,10 @@ export function registerRoutes(app: Express): Server {
     }
     const problem = await storage.sharePet(req.user.id, friendId);
     if (problem) throw new HttpError(400, problem);
-    sendTo(friendId, { type: "pet", notice: `${nameOf(req.user)} chose you as their co-care partner. You now look after one pet together!` });
+    sendTo(friendId, { type: "pet" });
+    await notify(friendId, req.user, {
+      key: "pet", type: "pet", text: "chose you as their co-care partner. You now look after one pet together! 💜", link: "/pet",
+    });
     res.json(await petWithPartner(req.user.id));
   }));
 
@@ -361,6 +391,9 @@ export function registerRoutes(app: Express): Server {
     // Also sent to the sender, whose other tabs should show it.
     sendTo(friendId, { type: "chat", message });
     sendTo(req.user.id, { type: "chat", message });
+    await notify(friendId, req.user, {
+      key: `chat:${req.user.id}`, type: "chat", text: "sent you a message", link: `/chat/${req.user.id}`,
+    });
     res.status(201).json(message);
   }));
 
@@ -387,7 +420,10 @@ export function registerRoutes(app: Express): Server {
       gameState: initialState(gameType, req.user.id, opponentId),
       currentTurn: firstTurn(gameType, req.user.id),
     });
-    sendTo(opponentId, { type: "game", gameId: game.id, challenger: nameOf(req.user) });
+    sendTo(opponentId, { type: "game", gameId: game.id });
+    await notify(opponentId, req.user, {
+      key: `game:${game.id}`, type: "game", text: `invited you to play ${GAMES[gameType].label} 🎮`, link: `/games/${game.id}`,
+    });
     res.status(201).json(await gameFor(game, req.user.id));
   }));
 
@@ -427,17 +463,44 @@ export function registerRoutes(app: Express): Server {
       })));
     }
     sendTo(opponentId, { type: "game", gameId });
+    // Someone who has the game open sees the move anyway.
+    if (!isInGame(opponentId, gameId)) {
+      const { label } = GAMES[game.gameType as GameType];
+      const text =
+        game.status === "finished" ? `finished ${label}. See how it ended!`
+        : canPlay(game, opponentId) ? `has played. It's your turn in ${label}`
+        : null;
+      if (text) await notify(opponentId, req.user, { key: `game:${gameId}`, type: "game", text, link: `/games/${gameId}` });
+    }
     res.json(await gameFor(game, req.user.id));
+  }));
+
+  /** A friendly reminder for someone who keeps the other one waiting. */
+  app.post("/api/games/:id/nudge", nudgeLimit, authed(async (req, res) => {
+    const game = await requirePlayer(req.params.id, req.user.id);
+    const opponentId = otherPlayer(game, req.user.id);
+    if (!canPlay(game, opponentId)) throw new HttpError(400, "They have nothing to do right now");
+    await notify(opponentId, req.user, {
+      key: `game:${game.id}`, type: "game", text: `is waiting for you in ${GAMES[game.gameType as GameType].label} 👋`, link: `/games/${game.id}`,
+    }, { urgent: true });
+    res.sendStatus(204);
   }));
 
   app.post("/api/games/:id/leave", authed(async (req, res) => {
     const { id: gameId } = await requirePlayer(req.params.id, req.user.id);
+    let left = false;
     const game = await storage.updateGame(gameId, (g) =>
-      g.status === "active"
+      (left = g.status === "active")
         ? { status: "abandoned", winnerId: otherPlayer(g, req.user.id), currentTurn: null }
         : { status: g.status });
     if (!game) throw new HttpError(404, "Game not found");
-    sendTo(otherPlayer(game, req.user.id), { type: "game", gameId });
+    const opponentId = otherPlayer(game, req.user.id);
+    sendTo(opponentId, { type: "game", gameId });
+    if (left) {
+      await notify(opponentId, req.user, {
+        key: `game:${gameId}`, type: "game", text: `left ${GAMES[game.gameType as GameType].label}`, link: `/games/${gameId}`,
+      });
+    }
     res.json(await gameFor(game, req.user.id));
   }));
 

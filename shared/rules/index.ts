@@ -67,6 +67,7 @@ export function viewGame(game: PlayableGame, viewerId: string, opponent: GameVie
     gameType,
     status: game.status as GameView["status"],
     myTurn: canPlay(game, viewerId),
+    theirTurn: canPlay(game, opponent.id),
     result:
       !over ? null
       : game.winnerId ? (game.winnerId === viewerId ? "won" : "lost")

@@ -2,12 +2,12 @@ import { FRIENDSHIP_POINTS, pointsLeftToday } from "@shared/friendship";
 import {
   type Activity, type ChatMessage, type ContactMessage, type Conversation, type Friend, type FriendWithDetails,
   type Game, type InsertActivity, type InsertGame, type InsertMemory, type InsertUser,
-  type DailyStats, type EmailCode, type Memory, type MemoryWithAuthor, type Pet, type User, type UserSummary,
-  activities, avatars, chatMessages, contactMessages, dailyStats, emailCodes, friends, games, handledRequests, memories, pets,
-  sessions, users,
+  type DailyStats, type EmailCode, type Memory, type MemoryWithAuthor, type NewNotification, type NotificationWithActor, type Pet, type PushSubscriptionRow, type User, type UserSummary,
+  activities, avatars, chatMessages, contactMessages, dailyStats, emailCodes, friends, games, handledRequests, memories, notifications, pets,
+  pushSubscriptions, sessions, settings, users,
 } from "@shared/schema";
 import { dayOf, daysBetween, nextStreak, visibleStreak } from "@shared/streaks";
-import { and, count, desc, eq, exists, gt, gte, inArray, lt, ne, or, sql } from "drizzle-orm";
+import { and, count, desc, eq, exists, gt, gte, inArray, isNull, lt, lte, ne, notExists, or, sql } from "drizzle-orm";
 import { db } from "./db";
 import { newEgg } from "./pets";
 
@@ -231,6 +231,8 @@ class DatabaseStorage {
       await tx.delete(games).where(or(eq(games.player1Id, userId), eq(games.player2Id, userId)));
       await tx.delete(handledRequests).where(eq(handledRequests.userId, userId));
       await tx.delete(sessions).where(sql`${sessions.sess}->'passport'->>'user' = ${userId}`);
+      await tx.delete(notifications).where(or(eq(notifications.userId, userId), eq(notifications.actorId, userId)));
+      await tx.delete(pushSubscriptions).where(eq(pushSubscriptions.userId, userId));
       await tx.delete(emailCodes).where(sql`${emailCodes.data}->>'userId' = ${userId}`);
       await tx.delete(users).where(eq(users.id, userId));
       return removed.map(otherId);
@@ -528,6 +530,14 @@ class DatabaseStorage {
     return message;
   }
 
+  /** Returns false when there was nothing new to see. */
+  async markChatRead(readerId: string, senderId: string): Promise<boolean> {
+    const read = await db.update(chatMessages).set({ readAt: new Date() }).where(and(
+      eq(chatMessages.senderId, senderId), eq(chatMessages.receiverId, readerId), isNull(chatMessages.readAt),
+    )).returning({ id: chatMessages.id });
+    return read.length > 0;
+  }
+
   async deleteExpiredChatMessages(): Promise<number> {
     const deleted = await db.delete(chatMessages)
       .where(lt(chatMessages.createdAt, chatCutoff()))
@@ -607,6 +617,94 @@ class DatabaseStorage {
       const [updated] = await tx.update(games).set(change(game)).where(eq(games.id, id)).returning();
       return updated;
     });
+  }
+
+  // ---- Notifications ----
+
+  /** Adds a notification, or counts it on top of an unread one with the same key. */
+  async addNotification(userId: string, actorId: string | null, values: NewNotification): Promise<NotificationWithActor> {
+    const [row] = await db.insert(notifications).values({ ...values, userId, actorId }).onConflictDoUpdate({
+      target: [notifications.userId, notifications.key],
+      set: {
+        ...values, actorId, createdAt: new Date(), readAt: null,
+        count: sql`case when ${notifications.readAt} is null then ${notifications.count} + 1 else 1 end`,
+      },
+    }).returning();
+    return { ...row, actor: actorId ? (await this.getUserSummary(actorId)) ?? null : null };
+  }
+
+  /** The latest first. A chat message is gone after 24 hours, and so is the news about it. */
+  async getNotifications(userId: string, limit = 30): Promise<NotificationWithActor[]> {
+    const rows = await db.select({ notification: notifications, actor: summaryColumns }).from(notifications)
+      .leftJoin(users, eq(users.id, notifications.actorId))
+      .where(and(
+        eq(notifications.userId, userId),
+        or(ne(notifications.type, "chat"), gt(notifications.createdAt, chatCutoff())),
+      ))
+      .orderBy(desc(notifications.createdAt)).limit(limit);
+    return rows.map(({ notification, actor }) => ({ ...notification, actor }));
+  }
+
+  /** For news that is over, such as a friend request that was answered. */
+  async deleteNotification(userId: string, key: string): Promise<boolean> {
+    return (await db.delete(notifications).where(and(eq(notifications.userId, userId), eq(notifications.key, key)))
+      .returning({ id: notifications.id })).length > 0;
+  }
+
+  /** Without a link, all of them. Returns how many were still unread. */
+  async markNotificationsRead(userId: string, link?: string): Promise<number> {
+    const read = await db.update(notifications).set({ readAt: new Date() }).where(and(
+      eq(notifications.userId, userId), isNull(notifications.readAt),
+      link === undefined ? undefined : or(eq(notifications.link, link), sql`starts_with(${notifications.link}, ${`${link}?`})`),
+    )).returning({ id: notifications.id });
+    return read.length;
+  }
+
+  async deleteOldNotifications(): Promise<void> {
+    await db.delete(notifications).where(or(
+      and(eq(notifications.type, "chat"), lt(notifications.createdAt, chatCutoff())),
+      lt(notifications.createdAt, daysAgo(30)),
+    ));
+    // Browsers whose login has ended.
+    await db.delete(pushSubscriptions).where(notExists(
+      db.select({ one: sql`1` }).from(sessions).where(eq(sessions.sid, pushSubscriptions.sessionId))));
+  }
+
+  async savePushSubscription(values: Omit<PushSubscriptionRow, "createdAt">): Promise<void> {
+    await db.insert(pushSubscriptions).values(values)
+      .onConflictDoUpdate({ target: pushSubscriptions.endpoint, set: values });
+  }
+
+  async deletePushSubscription(endpoint: string, userId?: string): Promise<void> {
+    await db.delete(pushSubscriptions).where(and(
+      eq(pushSubscriptions.endpoint, endpoint), userId === undefined ? undefined : eq(pushSubscriptions.userId, userId)));
+  }
+
+  /** Only browsers in which the user is still logged in. */
+  async getPushSubscriptions(userId: string): Promise<PushSubscriptionRow[]> {
+    const rows = await db.select({ subscription: pushSubscriptions }).from(pushSubscriptions)
+      .innerJoin(sessions, eq(sessions.sid, pushSubscriptions.sessionId))
+      .where(and(eq(pushSubscriptions.userId, userId), gt(sessions.expire, new Date())));
+    return rows.map(({ subscription }) => subscription);
+  }
+
+  /** Returns the saved value, or saves the given one if there is none yet. */
+  async getOrCreateSetting<T>(key: string, create: () => T): Promise<T> {
+    const find = async () => (await db.select().from(settings).where(eq(settings.key, key)))[0];
+    let row = await find();
+    if (!row) {
+      await db.insert(settings).values({ key, value: create() }).onConflictDoNothing();
+      row = await find();
+    }
+    return row.value as T;
+  }
+
+  /** Eggs that can hatch now, whose carers haven't been told yet. */
+  async getReadyEggs(): Promise<Pet[]> {
+    return db.select().from(pets).where(and(
+      lte(pets.hatchesAt, new Date()),
+      notExists(db.select({ one: sql`1` }).from(notifications).where(eq(notifications.key, sql`'egg:' || ${pets.id}`))),
+    ));
   }
 
   // ---- Contact form ----

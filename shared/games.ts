@@ -193,6 +193,8 @@ export interface GameView {
   gameType: GameType;
   status: "active" | "finished" | "abandoned";
   myTurn: boolean;
+  /** Whether the game waits for the other player. In some games it can wait for both. */
+  theirTurn: boolean;
   /** "together" is for games that are played as a team. */
   result: "won" | "lost" | "draw" | "together" | null;
   opponent: { id: string; username: string; displayName: string | null; avatar: string | null };

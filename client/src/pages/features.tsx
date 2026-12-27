@@ -49,14 +49,14 @@ export default function Features() {
     {
       icon: <MessageCircle className="w-8 h-8" />,
       title: "Real-time Chat",
-      description: "Talk to your friends live. Messages disappear after 24 hours, so every day starts fresh.",
+      description: "Talk to your friends live and get notified when they write. Messages disappear after 24 hours.",
       status: "live",
       link: "/chat"
     },
     {
       icon: <Gamepad2 className="w-8 h-8" />,
       title: "Multiplayer Games",
-      description: "Thirteen games for two, from Doodle Guess to Truth or Dare. Play from afar or on one screen.",
+      description: "Thirteen games for two, from Doodle Guess to Truth or Dare. Chat while you play, from afar or on one screen.",
       status: "live",
       link: "/games"
     },

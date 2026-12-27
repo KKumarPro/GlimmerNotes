@@ -1,117 +1,14 @@
 import assert from "node:assert/strict";
 import { scryptSync } from "node:crypto";
-import type { AddressInfo } from "node:net";
-import { after, before, test } from "node:test";
+import { test } from "node:test";
 import { eq } from "drizzle-orm";
-import { WebSocket } from "ws";
 import { chatMessages, contactMessages, dailyStats, friends, games, emailCodes, handledRequests, memories, pets, sessions, users } from "@shared/schema";
 import { addDays, dayOf } from "@shared/streaks";
-import { createApp } from "../server/app";
-import { closeDatabase, db } from "../server/db";
-import { mailServers } from "../server/email-address";
+import { db } from "../server/db";
 import { cleanUp } from "../server/jobs";
 import { mailService, outbox } from "../server/mail";
-import { hashPassword } from "../server/passwords";
-import { closeAllSockets } from "../server/realtime";
 import { storage } from "../server/storage";
-
-const { server, useErrorHandler } = createApp();
-useErrorHandler();
-let base = "";
-const PASSWORD = "Blue-Teapot-58";
-
-/** Mail servers as the tests see them, without asking the internet. */
-const nothing = (code: string) => Object.assign(new Error(code), { code });
-mailServers.find = async (domain) => {
-  if (domain === "example.com") return ["mail.example.com"];
-  if (domain === "sneaky.example") return ["mx1.mailinator.com."];
-  if (domain === "null.example") return [""];
-  if (domain === "slow.example") throw nothing("ETIMEOUT");
-  throw nothing("ENOTFOUND");
-};
-
-before(async () => {
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-});
-
-after(async () => {
-  closeAllSockets();
-  server.closeAllConnections();
-  await new Promise((resolve) => server.close(resolve));
-  await closeDatabase();
-});
-
-/** A browser: keeps its cookie between requests. */
-class Browser {
-  cookie = "";
-  id = "";
-
-  async send(method: string, path: string, body?: unknown, extra: Record<string, string> = {}) {
-    const res = await fetch(base + path, {
-      method,
-      headers: { "Content-Type": "application/json", Cookie: this.cookie, ...extra },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    const cookie = res.headers.get("set-cookie");
-    if (cookie) this.cookie = cookie.split(";")[0];
-    const text = await res.text();
-    let data: any = text;
-    try { data = JSON.parse(text); } catch { /* plain text */ }
-    return { status: res.status, data, text, cookie, headers: res.headers };
-  }
-
-  get = (path: string) => this.send("GET", path);
-  post = (path: string, body: unknown = {}) => this.send("POST", path, body);
-
-  socket(origin = base) {
-    const ws = new WebSocket(`${base.replace("http", "ws")}/ws`, { headers: { Cookie: this.cookie, Origin: origin } });
-    return new Promise<WebSocket>((resolve, reject) => {
-      ws.once("open", () => resolve(ws));
-      ws.once("error", reject);
-    });
-  }
-}
-
-let counter = 0;
-let passwordHash: Promise<string> | undefined;
-
-/** A user who is already confirmed. The whole way through the email has tests of its own. */
-async function signUp(prefix: string) {
-  const browser = new Browser();
-  const username = `${prefix}${++counter}`;
-  passwordHash ??= hashPassword(PASSWORD);
-  await storage.createUser(
-    { username, email: `${username}@example.com`, password: await passwordHash, displayName: prefix }, new Date());
-  const res = await browser.post("/api/login", { username, password: PASSWORD });
-  assert.equal(res.status, 200, res.text);
-  browser.id = res.data.id;
-  return { browser, username, res };
-}
-
-async function befriend(a: Awaited<ReturnType<typeof signUp>>, b: Awaited<ReturnType<typeof signUp>>) {
-  const request = await a.browser.post("/api/friends", { username: b.username });
-  assert.equal(request.status, 201, request.text);
-  const accepted = await b.browser.send("PATCH", `/api/friends/${request.data.id}`, { status: "accepted" });
-  assert.equal(accepted.status, 200, accepted.text);
-  return request.data.id as string;
-}
-
-/** New users have an egg. This one is ready at once. */
-async function hatch(browser: Browser, name = "Nova") {
-  await db.update(pets).set({ hatchesAt: new Date(Date.now() - 1000) }).where(eq(pets.userId, browser.id));
-  const res = await browser.post("/api/pet/hatch", { name });
-  assert.equal(res.status, 200, res.text);
-  return res.data;
-}
-
-const nextEvent = (ws: WebSocket, type: string) => new Promise<any>((resolve, reject) => {
-  const timer = setTimeout(() => reject(new Error(`No "${type}" event`)), 3000);
-  ws.on("message", (raw) => {
-    const event = JSON.parse(raw.toString());
-    if (event.type === type) { clearTimeout(timer); resolve(event); }
-  });
-});
+import { PASSWORD, base, Browser, befriend, hatch, nextEvent, signUp } from "./helpers";
 
 test("accounts: sign up, log out, log in, and never leak the password hash", async () => {
   const { browser, username, res } = await signUp("ann");
@@ -346,10 +243,10 @@ test("memories: shared with every friend or with one, and only while they are fr
   const share = (title: string, shareWith?: string) => a.browser.post("/api/memories", { title, content: "x", type: "text", shareWith });
   const titles = async (who: Browser) => (await who.get("/api/memories")).data.map((m: any) => m.title).sort();
   const ws = await b.browser.socket();
-  const received = nextEvent(ws, "memory");
+  const received = nextEvent(ws, "notification");
 
   assert.equal((await share("all", "friends")).status, 201);
-  assert.equal((await received).title, "all");
+  assert.match((await received).notification.text, /shared a memory: all/);
   assert.equal((await share("bea only", b.browser.id)).status, 201);
   assert.equal((await share("secret")).status, 201);
   assert.equal((await share("stranger", "nobody-i-know")).status, 403);
@@ -458,10 +355,10 @@ test("egg: everyone starts with one, two can warm it, and it hatches when it is 
   assert.equal((await a.browser.post("/api/pet/warm")).status, 400);
 
   const ws = await b.browser.socket();
-  const told = nextEvent(ws, "pet");
+  const told = nextEvent(ws, "notification");
   const pet = await hatch(a.browser, "Luna");
   assert.deepEqual([pet.name, pet.egg, pet.id], ["Luna", null, egg.id]);
-  assert.match((await told).notice, /Luna/);
+  assert.match((await told).notification.text, /Luna/);
   assert.equal((await b.browser.get("/api/pet")).data.name, "Luna");
   assert.equal((await b.browser.send("PATCH", "/api/pet", { name: "Nebula" })).data.name, "Nebula");
   assert.equal((await b.browser.send("PATCH", "/api/pet", { name: " " })).status, 400);
