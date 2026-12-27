@@ -15,6 +15,13 @@
       "when": 1798315156558,
       "tag": "0001_production",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798318049504,
+      "tag": "0002_nuvari",
+      "breakpoints": true
     }
   ]
 }

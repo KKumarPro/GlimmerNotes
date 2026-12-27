@@ -4,6 +4,7 @@ import type { TicTacToeView, RoundsView } from "@shared/games";
 import type { Game, Pet } from "@shared/schema";
 import { nextStreak, visibleStreak } from "@shared/streaks";
 import { InvalidMove, applyMove, initialState, viewGame } from "../server/games";
+import { petStage } from "@shared/pets";
 import { careFor } from "../server/pets";
 import { hashPassword, verifyPassword } from "../server/passwords";
 
@@ -80,6 +81,10 @@ test("a full bond levels the pet up", () => {
   assert.equal(after.bond, 30);
   assert.equal(after.energy, 0);
   assert.equal(after.happiness, 100);
+});
+
+test("a pet grows at levels 3 and 6", () => {
+  assert.deepEqual([1, 2, 3, 5, 6, 40].map(petStage), [0, 0, 1, 1, 2, 2]);
 });
 
 test("passwords: Argon2id, plus the old scrypt format", async () => {

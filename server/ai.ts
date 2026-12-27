@@ -97,7 +97,7 @@ async function loadReactions(key: string, pet: Pet, action: PetAction) {
   loading.add(key);
   try {
     const lines = parseLines(await generateSmall({
-      system: "You write short, cute reactions of a magical cosmic pet in a friendly app. Reply with only a JSON array of 6 different strings, each under 25 words and naming the pet.",
+      system: "You write short, cute reactions of a Nuvari, an imaginary creature with long petal ears, a floating star above its head and a tiny galaxy glowing in its belly, in a friendly app. Reply with only a JSON array of 6 different strings, each under 25 words and naming the pet.",
       messages: [{ role: "user", content: JSON.stringify({ name: pet.name, species: pet.species, whatHappened: action }) }],
       maxTokens: 900,
     }));

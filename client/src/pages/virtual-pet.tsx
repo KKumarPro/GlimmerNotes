@@ -12,7 +12,10 @@ import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { Heart, Zap, Users, Coffee, Gamepad2, Moon, Dumbbell, UserPlus } from "lucide-react";
 import { ContentSkeleton, ErrorState } from "@/components/PageStates";
+import { PET_STAGES, petStage } from "@shared/pets";
 import type { PetWithPartner } from "@shared/schema";
+import type { PetAction } from "@/components/pet/nuvari";
+import { paletteFor } from "@/components/pet/palettes";
 import Snowfall from "react-snowfall";
 
 export default function VirtualPet() {
@@ -21,15 +24,20 @@ export default function VirtualPet() {
   const [inviteDialogOpen, setInviteDialogOpen] = useState(false);
   const [friendUsername, setFriendUsername] = useState("");
 
+  /** The care the pet is acting out right now. */
+  const [petAction, setPetAction] = useState<{ type: PetAction } | null>(null);
+
   const { data: pet, isLoading, error } = useQuery<PetWithPartner | null>({
     queryKey: ["/api/pet"],
   });
 
   const petActionMutation = useMutation({
-    mutationFn: async (action: string) => {
+    mutationFn: async (action: PetAction) => {
       const response = await apiRequest("POST", "/api/pet/action", { action });
       return response.json();
     },
+    // The pet reacts at once instead of waiting for the server.
+    onMutate: (action) => setPetAction({ type: action }),
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ["/api/pet"] });
       queryClient.invalidateQueries({ queryKey: ["/api/dashboard"] });
@@ -41,6 +49,7 @@ export default function VirtualPet() {
       }
     },
     onError: (error: Error) => {
+      setPetAction(null);
       toast({
         title: "That didn't work",
         description: error.message,
@@ -83,15 +92,13 @@ export default function VirtualPet() {
     },
   });
 
-  const handlePetAction = (action: string) => {
+  const handlePetAction = (action: PetAction) => {
     petActionMutation.mutate(action);
   };
 
   const handlePetClick = () => {
     if (petActionMutation.isPending) return;
-    const actions = ["play", "feed"];
-    const randomAction = actions[Math.floor(Math.random() * actions.length)];
-    handlePetAction(randomAction);
+    handlePetAction("play");
   };
 
   const handleInviteFriend = () => {
@@ -122,6 +129,10 @@ export default function VirtualPet() {
   const happiness = pet.happiness ?? 50;
   const energy = pet.energy ?? 50;
   const bond = pet.bond ?? 30;
+  const level = pet.level ?? 1;
+  const stage = petStage(level);
+  const nextStage = PET_STAGES[stage + 1];
+  const shared = Boolean(pet.coCarePartner);
 
   return (
     <Layout>
@@ -135,7 +146,7 @@ export default function VirtualPet() {
             transition={{ duration: 0.6 }}
           >
             <h1 className="text-4xl font-bold text-foreground mb-4">Your Cosmic Pet</h1>
-            <p className="text-lg text-muted-foreground">Nurture your digital companion together</p>
+            <p className="text-lg text-muted-foreground">A Nuvari carries a tiny galaxy in its belly. Care for it, and it grows.</p>
           </motion.div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
@@ -145,9 +156,19 @@ export default function VirtualPet() {
               transition={{ duration: 0.6 }}
             >
               <Card className="glassmorphism" data-testid="card-pet-display">
-                <CardContent className="p-8">
-                  <VirtualPet3D name={pet.name} happiness={happiness} onPetClick={handlePetClick} />
-                  
+                <CardContent className="p-4 sm:p-8">
+                  <VirtualPet3D
+                    key={`${pet.id}-${stage}-${shared}`}
+                    id={pet.id}
+                    name={pet.name}
+                    stage={stage}
+                    shared={shared}
+                    happiness={happiness}
+                    energy={energy}
+                    action={petAction}
+                    onPetClick={handlePetClick}
+                  />
+
                   <div className="mt-6 space-y-4">
                     <div className="flex justify-between items-center">
                       <span className="text-foreground font-medium flex items-center">
@@ -155,8 +176,8 @@ export default function VirtualPet() {
                         Happiness
                       </span>
                       <div className="flex items-center space-x-2">
-                        <Progress value={happiness} className="w-32" data-testid="progress-happiness" />
-                        <span className="text-sm text-muted-foreground">{happiness}%</span>
+                        <Progress value={happiness} className="w-24 sm:w-32" data-testid="progress-happiness" />
+                        <span className="w-10 text-right text-sm text-muted-foreground">{happiness}%</span>
                       </div>
                     </div>
                     
@@ -166,8 +187,8 @@ export default function VirtualPet() {
                         Energy
                       </span>
                       <div className="flex items-center space-x-2">
-                        <Progress value={energy} className="w-32" data-testid="progress-energy" />
-                        <span className="text-sm text-muted-foreground">{energy}%</span>
+                        <Progress value={energy} className="w-24 sm:w-32" data-testid="progress-energy" />
+                        <span className="w-10 text-right text-sm text-muted-foreground">{energy}%</span>
                       </div>
                     </div>
                     
@@ -177,8 +198,8 @@ export default function VirtualPet() {
                         Bond
                       </span>
                       <div className="flex items-center space-x-2">
-                        <Progress value={bond} className="w-32" data-testid="progress-bond" />
-                        <span className="text-sm text-muted-foreground">{bond}%</span>
+                        <Progress value={bond} className="w-24 sm:w-32" data-testid="progress-bond" />
+                        <span className="w-10 text-right text-sm text-muted-foreground">{bond}%</span>
                       </div>
                     </div>
                   </div>
@@ -200,7 +221,7 @@ export default function VirtualPet() {
                     <div className="grid grid-cols-2 gap-4">
                       <div>
                         <p className="text-sm text-muted-foreground">Level</p>
-                        <p className="text-lg font-semibold text-foreground" data-testid="text-pet-level">{pet.level ?? 1}</p>
+                        <p className="text-lg font-semibold text-foreground" data-testid="text-pet-level">{level}</p>
                       </div>
                       <div>
                         <p className="text-sm text-muted-foreground">Species</p>
@@ -216,7 +237,20 @@ export default function VirtualPet() {
                         <p className="text-sm text-muted-foreground">Mood</p>
                         <p className="text-lg font-semibold text-foreground" data-testid="text-pet-mood">{pet.mood ?? "Neutral"}</p>
                       </div>
+                      <div>
+                        <p className="text-sm text-muted-foreground">Colours</p>
+                        <p className="text-lg font-semibold text-foreground" data-testid="text-pet-colours">{paletteFor(pet.id).name}</p>
+                      </div>
+                      <div>
+                        <p className="text-sm text-muted-foreground">Stage</p>
+                        <p className="text-lg font-semibold text-foreground" data-testid="text-pet-stage">{PET_STAGES[stage].name}</p>
+                      </div>
                     </div>
+                    <p className="mt-4 text-sm text-muted-foreground">
+                      {nextStage
+                        ? `At level ${nextStage.level}, ${pet.name} grows into its ${nextStage.name} form: ${nextStage.look.toLowerCase()}.`
+                        : `${pet.name} is fully grown.`}
+                    </p>
                   </CardContent>
                 </Card>
               </motion.div>

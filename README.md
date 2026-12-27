@@ -50,7 +50,8 @@ Settings are optional in development. Copy `.env.example` to `.env` to change th
 - AI-generated insights based on recent memories
 
 ### 🐾 Virtual Pet (Shared Co-Care System)
-- Each user owns a virtual cosmic pet
+- Each user owns a Nuvari, an original creature made for Glimmer: petal ears, a floating seed star and a galaxy in its belly. It is drawn entirely in code (`client/src/components/pet/`)
+- Every pet has its own colours and star freckles, reacts to each kind of care, and grows at levels 3 and 6
 - Users can assign **one accepted friend** as a *Co-Care Partner*
 - A shared pet is maintained by both users (single pet, shared state)
 - Pet stats include happiness, energy, bond, and mood. A full bond raises the pet's level

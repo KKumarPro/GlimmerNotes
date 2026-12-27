@@ -25,7 +25,7 @@ export function clearGroup(group: THREE.Group) {
  * `setup` runs once and returns the function that draws each frame's changes.
  */
 export function useThreeScene(
-  containerRef: RefObject<HTMLDivElement>,
+  containerRef: RefObject<HTMLElement>,
   setup: (stage: Stage) => (timeMs: number) => void,
 ) {
   const [supported, setSupported] = useState(true);

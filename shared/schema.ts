@@ -47,7 +47,7 @@ export const pets = pgTable("pets", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   userId: varchar("user_id").notNull().references(() => users.id),
   name: text("name").notNull().default("Stardust"),
-  species: text("species").notNull().default("Cosmic Fairy"),
+  species: text("species").notNull().default("Nuvari"),
   level: integer("level").default(1),
   happiness: integer("happiness").default(50),
   energy: integer("energy").default(50),

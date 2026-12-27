@@ -66,7 +66,7 @@ export default function Help() {
         },
         {
           question: "What happens if I don't care for my pet?",
-          answer: "Your pet waits patiently for you. Playing and exercise use up its energy, so let it eat and sleep too. When its bond is full, it reaches a new level!"
+          answer: "Your pet waits patiently for you. Playing and exercise use up its energy, so let it eat and sleep too. When its bond is full, it reaches a new level, and at levels 3 and 6 it grows into a new form!"
         },
         {
           question: "How do I invite a friend to co-care for my pet?",
