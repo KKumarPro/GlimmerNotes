@@ -8,7 +8,7 @@ import type { Server } from "http";
 import { ZodError } from "zod";
 import { db } from "./db";
 import { env, isProduction } from "./env";
-import { handle, limiter } from "./http";
+import { HttpError, handle, limiter } from "./http";
 import { logError, requestContext } from "./log";
 import { requestLog } from "./metrics";
 import { registerRoutes } from "./routes";
@@ -23,7 +23,8 @@ function errorHandler(error: any, req: Request, res: Response, next: NextFunctio
   if (status >= 500) logError("Request failed", error, { method: req.method, path: req.path });
   const message =
     status === 413 ? "That's too large to upload"
-    : status < 500 ? error.message
+    // Messages of an HttpError are written for people, also when a service is down.
+    : status < 500 || error instanceof HttpError ? error.message
     : "Something went wrong. Please try again.";
   res.status(status).json({
     error: message,

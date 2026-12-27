@@ -11,6 +11,8 @@ export interface Mail {
 
 /** Emails that the tests would have sent. */
 export const outbox: Mail[] = [];
+/** Lets the tests see what happens while the mail service is down. */
+export const mailService = { down: false };
 
 /** Without a mail service, development prints codes instead, and production can't send any. */
 export const canSendMail = () => Boolean(env.brevoApiKey && env.mailFrom) || !isProduction;
@@ -29,6 +31,7 @@ ${lines.slice(1).map((line) => `<p style="font-size:14px;line-height:1.5;color:#
 /** Sends an email through Brevo. It uses the web, because hosts often block mail ports. */
 export async function sendMail(mail: Mail): Promise<void> {
   if (isTest) {
+    if (mailService.down) throw new Error("The mail service is down");
     outbox.push(mail);
     return;
   }

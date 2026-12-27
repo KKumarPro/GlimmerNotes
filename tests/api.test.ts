@@ -10,7 +10,7 @@ import { createApp } from "../server/app";
 import { closeDatabase, db } from "../server/db";
 import { mailServers } from "../server/email-address";
 import { cleanUp } from "../server/jobs";
-import { outbox } from "../server/mail";
+import { mailService, outbox } from "../server/mail";
 import { hashPassword } from "../server/passwords";
 import { closeAllSockets } from "../server/realtime";
 import { storage } from "../server/storage";
@@ -206,6 +206,13 @@ test("signing up: fake emails and weak passwords are refused", async () => {
   await refused({ password: "Known-Leak-77" }, /data leaks/);
   await refused({ username: "a@b.com" }, /Usernames/);
   assert.equal(outbox.length, sent);
+  // While the mail service is down, people learn what is wrong, and nothing is left behind.
+  mailService.down = true;
+  const unsent = await new Browser().post("/api/register", { username: "unlucky", email: "unlucky@example.com", password: PASSWORD, displayName: "U" });
+  mailService.down = false;
+  assert.equal(unsent.status, 503);
+  assert.match(unsent.data.error, /couldn't send the email/);
+  assert.equal((await db.select().from(emailCodes).where(eq(emailCodes.email, "unlucky@example.com"))).length, 0);
   // A name server that doesn't answer keeps nobody out.
   assert.equal((await new Browser().post("/api/register", { username: "patient", email: "p@slow.example", password: PASSWORD, displayName: "P" })).status, 202);
 });
