@@ -216,6 +216,14 @@ export const emailCodes = pgTable("email_codes", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, (t) => [index("email_codes_expires_idx").on(t.expiresAt)]);
 
+// Links with which someone invites a friend. Each one works for one person.
+export const invites = pgTable("invites", {
+  code: varchar("code").primaryKey(),
+  userId: varchar("user_id").notNull().references(() => users.id),
+  expiresAt: timestamp("expires_at").notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (t) => [index("invites_user_idx").on(t.userId)]);
+
 // Login sessions, read and written by connect-pg-simple. It is declared here so
 // the migrations create it.
 export const sessions = pgTable("session", {
@@ -297,7 +305,20 @@ export type Notification = typeof notifications.$inferSelect;
 export type NewNotification = Pick<Notification, "key" | "type" | "text" | "link">;
 export type PushSubscriptionRow = typeof pushSubscriptions.$inferSelect;
 
+export type Invite = typeof invites.$inferSelect;
+
 // API response shapes
+/** What anyone with an invitation link may see. */
+export interface InviteView {
+  name: string;
+  /** Only a drawn picture. Photos are for friends. */
+  avatar: string | null;
+  /** The one who looks made this link. */
+  mine: boolean;
+  /** They are friends already. */
+  friends: boolean;
+}
+
 export interface NotificationWithActor extends Notification {
   actor: UserSummary | null;
 }

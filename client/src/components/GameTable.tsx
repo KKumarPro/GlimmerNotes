@@ -11,6 +11,7 @@ import { SpeechBubble } from "@/components/games/Companion";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { useAuth } from "@/hooks/use-auth";
 import { cn } from "@/lib/utils";
 
 interface GameTableProps {
@@ -33,12 +34,13 @@ interface GameTableProps {
 
 /** The two players, the board, and what is going on. */
 export function GameTable({ game, me, names, status, canPlay, onMove, cover, footer, live, side, bubbles }: GameTableProps) {
+  const { user } = useAuth();
   const { label } = GAMES[game.gameType];
   return (
     <Layout hideAssistant>
       <div className={cn("mx-auto px-4 py-8", side ? "max-w-6xl" : "max-w-3xl")}>
         <Button asChild variant="ghost" size="sm" className="mb-4">
-          <Link href="/games"><ArrowLeft className="w-4 h-4 mr-2" />All games</Link>
+          <Link href={user ? "/games" : "/try"}><ArrowLeft className="w-4 h-4 mr-2" />All games</Link>
         </Button>
         <div className={cn(side && "grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_21rem] gap-6 items-start")}>
         <Card className="glassmorphism overflow-hidden min-w-0" data-testid="card-game">

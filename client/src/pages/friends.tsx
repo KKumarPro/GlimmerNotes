@@ -16,6 +16,7 @@ import { Users, UserPlus, UserMinus, MessageCircle, Gamepad2, Check, X, Zap } fr
 import { useAuth } from "@/hooks/use-auth";
 import type { FriendWithDetails, PetWithPartner } from "@shared/schema";
 import { FriendshipScore } from "@/components/FriendshipScore";
+import { InviteLink } from "@/components/InviteLink";
 
 
 export default function Friends() {
@@ -153,6 +154,8 @@ export default function Friends() {
                               {addFriendMutation.isPending ? "Sending..." : "Send Friend Request"}
                             </Button>
                           </form>
+                          <p className="text-center text-sm text-muted-foreground">Not on Glimmer yet?</p>
+                          <InviteLink />
                         </DialogContent>
                       </Dialog>
                     </div>
@@ -161,7 +164,8 @@ export default function Friends() {
                     {acceptedFriends.length === 0 ? (
                       <div className="text-center py-8">
                         <Users className="w-16 h-16 mx-auto text-muted-foreground mb-4" />
-                        <p className="text-muted-foreground">No friends yet. Start connecting!</p>
+                        <p className="text-muted-foreground mb-4">No friends yet. Glimmer is made for two, so bring someone!</p>
+                        <div className="max-w-sm mx-auto"><InviteLink /></div>
                       </div>
                     ) : (
                       <div className="space-y-4">

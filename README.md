@@ -58,6 +58,8 @@ Everything is made by code. The only picture is `client/public/nebula.webp`, a s
 - One-to-one real-time chat using WebSockets
 - Ephemeral chat messages (automatically disappear after 24 hours)
 - Friendship-based access control (only accepted friends can interact)
+- Invitation links for people who have no account yet. Each one works for one person, for 14 days
+- `/try` shows a pet, example memories and the games for one screen without an account
 
 ### 🌠 Memory Orb Universe
 - Every memory becomes a small world in a 3D universe. Faint stars wait for new ones
@@ -154,6 +156,7 @@ Everything is made by code. The only picture is `client/public/nebula.webp`, a s
 - Passwords need 10 characters of several kinds, nothing easy or personal (`shared/passwords.ts`), and must not be known from data leaks (`server/leaked-passwords.ts`)
 - "Forgot password?" sends a code too, then logs out every device
 - Emails go through [Brevo](https://www.brevo.com). Set `BREVO_API_KEY` and `MAIL_FROM`. Without them, development prints the codes in the terminal
+- `shared/pages.ts` holds the titles and texts for search results and link previews. Set `PUBLIC_URL` if you use your own domain; Render's own address is found by itself
 
 ---
 

@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Link } from "wouter";
 import { openAssistant } from "@/components/ChatBot";
+import { useAuth } from "@/hooks/use-auth";
 
 import { 
   Sparkles, 
@@ -24,6 +25,7 @@ import {
 } from "lucide-react";
 
 export default function Features() {
+  const { user } = useAuth();
   const currentFeatures = [
     {
       icon: <Star className="w-8 h-8" />,
@@ -191,13 +193,13 @@ export default function Features() {
                       <p className="text-muted-foreground mb-4 flex-grow">
                         {feature.description}
                       </p>
-                      {feature.link ? (
+                      {feature.link || !user ? (
                         <Button
                           asChild
                           className="w-full bg-gradient-to-r from-primary to-accent hover:from-primary/90 hover:to-accent/90 glow-button"
                           data-testid={`button-try-${index}`}
                         >
-                          <Link href={feature.link}>Try It Now</Link>
+                          <Link href={user && feature.link ? feature.link : "/try"}>Try It Now</Link>
                         </Button>
                       ) : (
                         <Button

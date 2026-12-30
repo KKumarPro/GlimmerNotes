@@ -88,7 +88,7 @@ export default function Help() {
         },
         {
           question: "How do I add friends?",
-          answer: "Go to the Friends page and click 'Add Friend'. Enter their username and send a friend request. They'll need to accept it before you become friends."
+          answer: "Go to the Friends page and click 'Add Friend'. Enter their username and send a friend request. They'll need to accept it before you become friends. If they aren't on Glimmer yet, choose 'Invite with a link' there and send them the link. It works for one person, for 14 days."
         },
         {
           question: "What are friendship streaks?",

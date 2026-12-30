@@ -11,9 +11,10 @@ import { generateChatbotResponse, petReaction, withoutPhotos } from "./ai";
 import { setupAuth } from "./auth";
 import { InvalidMove, applyMove, canPlay, firstTurn, initialState, viewGame } from "./games";
 import { HttpError, authed, handle, limiter } from "./http";
+import { registerInviteRoutes } from "./invites";
 import { idempotent } from "./idempotency";
 import { PET_ACTIONS, PetNotReady, careFor, hatchEgg, petFacts, viewPet, warmEgg } from "./pets";
-import { notify, registerNotificationRoutes } from "./notify";
+import { forgetFriendNews, notify, registerNotificationRoutes } from "./notify";
 import { isInGame, isOnline, sendTo, setupRealtime } from "./realtime";
 import { storage } from "./storage";
 
@@ -197,12 +198,7 @@ export function registerRoutes(app: Express): Server {
 
   // ---- Friends ----
 
-  /** A request that was answered or taken back is no news any more. */
-  async function forgetFriendNews({ userId, friendId }: { userId: string; friendId: string }) {
-    for (const [reader, actor] of [[userId, friendId], [friendId, userId]]) {
-      if (await storage.deleteNotification(reader, `friend:${actor}`)) sendTo(reader, { type: "read" });
-    }
-  }
+  registerInviteRoutes(app);
 
   app.get("/api/friends", authed(async (req, res) => {
     const friends = await storage.getFriends(req.user.id);

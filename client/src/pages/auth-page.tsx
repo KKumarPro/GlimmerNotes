@@ -8,7 +8,7 @@ import { PasswordInput } from "@/components/auth/PasswordInput";
 import { PasswordRules } from "@/components/auth/PasswordRules";
 import { VerifyEmail } from "@/components/auth/VerifyEmail";
 import { useAuth, type PendingSignup } from "@/hooks/use-auth";
-import { Redirect } from "wouter";
+import { Link, Redirect, useSearch } from "wouter";
 import { motion } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -48,7 +48,9 @@ const registerSchema = z.object({
 
 export default function AuthPage() {
   const { user, loginMutation, registerMutation } = useAuth();
-  const [activeTab, setActiveTab] = useState("login");
+  const query = new URLSearchParams(useSearch());
+  const invite = query.get("invite");
+  const [activeTab, setActiveTab] = useState(query.get("tab") === "register" ? "register" : "login");
   const [forgot, setForgot] = useState(false);
   const [pending, setPending] = useState<PendingSignup | null>(null);
 
@@ -72,7 +74,8 @@ export default function AuthPage() {
   });
 
   if (user) {
-    return <Redirect to="/" />;
+    // Someone who came with an invitation goes on with it.
+    return <Redirect to={invite ? `/invite/${encodeURIComponent(invite)}` : "/"} />;
   }
 
   const onLogin = (values: z.infer<typeof loginSchema>) => {
@@ -289,6 +292,9 @@ export default function AuthPage() {
                 </Tabs>}
               </CardContent>
             </Card>
+            <p className="mt-6 text-center text-sm text-muted-foreground">
+              New here? <Link href="/try" className="text-primary underline" data-testid="link-try">Look around without an account</Link>
+            </p>
           </motion.div>
         </div>
 

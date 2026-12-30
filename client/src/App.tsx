@@ -22,6 +22,8 @@ const Chat = lazy(() => import("@/pages/chat"));
 const Games = lazy(() => import("@/pages/games"));
 const GameRoom = lazy(() => import("@/pages/game-room"));
 const SameScreen = lazy(() => import("@/pages/same-screen"));
+const Try = lazy(() => import("@/pages/try"));
+const Invite = lazy(() => import("@/pages/invite"));
 const Features = lazy(() => import("@/pages/features"));
 const Privacy = lazy(() => import("@/pages/privacy"));
 const Contact = lazy(() => import("@/pages/contact"));
@@ -40,12 +42,14 @@ function Router() {
         <ProtectedRoute path="/friends" component={Friends} />
         <ProtectedRoute path="/chat/:friendId?" component={Chat} />
         <ProtectedRoute path="/games" component={Games} />
-        <ProtectedRoute path="/games/same-screen/:gameType" component={SameScreen} />
+        <Route path="/games/same-screen/:gameType" component={SameScreen} />
         <ProtectedRoute path="/games/:gameId" component={GameRoom} />
-        <ProtectedRoute path="/features" component={Features} />
         <ProtectedRoute path="/account" component={Account} />
         <ProtectedRoute path="/admin" component={Admin} />
         <Route path="/auth" component={AuthPage} />
+        <Route path="/try" component={Try} />
+        <Route path="/invite/:code" component={Invite} />
+        <Route path="/features" component={Features} />
         <Route path="/privacy" component={Privacy} />
         <Route path="/contact" component={Contact} />
         <Route path="/about" component={About} />

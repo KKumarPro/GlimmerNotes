@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation } from "wouter";
+import { pageInfo } from "@shared/pages";
 import type { ClientEvent, ServerEvent } from "@shared/events";
 import type { ChatMessage, NotificationWithActor } from "@shared/schema";
 import { ToastAction } from "@/components/ui/toast";
@@ -65,8 +66,9 @@ export function SocketProvider({ children }: { children: ReactNode }) {
   }, [isConnected, visible, location, say]);
 
   useEffect(() => {
-    document.title = unread.length > 0 ? `(${unread.length}) Glimmer` : "Glimmer";
-  }, [unread.length]);
+    // Visitors, and search engines, see what a page is about.
+    document.title = !userId ? pageInfo(location).title : unread.length > 0 ? `(${unread.length}) Glimmer` : "Glimmer";
+  }, [unread.length, userId, location]);
 
   useEffect(() => {
     if (userId) syncPush().catch(() => { /* It is tried again at the next visit. */ });

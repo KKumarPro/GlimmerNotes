@@ -1,9 +1,9 @@
 import { FRIENDSHIP_POINTS, pointsLeftToday } from "@shared/friendship";
 import {
-  type Activity, type ChatMessage, type ContactMessage, type Conversation, type Friend, type FriendWithDetails,
+  type Activity, type ChatMessage, type ContactMessage, type Conversation, type Friend, type FriendWithDetails, type Invite,
   type Game, type InsertActivity, type InsertGame, type InsertMemory, type InsertUser,
   type DailyStats, type EmailCode, type Memory, type MemoryWithAuthor, type NewNotification, type NotificationWithActor, type Pet, type PushSubscriptionRow, type User, type UserSummary,
-  activities, avatars, chatMessages, contactMessages, dailyStats, emailCodes, friends, games, handledRequests, memories, notifications, pets,
+  activities, avatars, chatMessages, contactMessages, dailyStats, emailCodes, friends, games, handledRequests, invites, memories, notifications, pets,
   pushSubscriptions, sessions, settings, users,
 } from "@shared/schema";
 import { dayOf, daysBetween, nextStreak, visibleStreak } from "@shared/streaks";
@@ -234,6 +234,7 @@ class DatabaseStorage {
       await tx.delete(notifications).where(or(eq(notifications.userId, userId), eq(notifications.actorId, userId)));
       await tx.delete(pushSubscriptions).where(eq(pushSubscriptions.userId, userId));
       await tx.delete(emailCodes).where(sql`${emailCodes.data}->>'userId' = ${userId}`);
+      await tx.delete(invites).where(eq(invites.userId, userId));
       await tx.delete(users).where(eq(users.id, userId));
       return removed.map(otherId);
     });
@@ -423,6 +424,49 @@ class DatabaseStorage {
         .where(or(eq(users.id, friend.userId), eq(users.id, friend.friendId)));
       return friend;
     });
+  }
+
+  /** Keeps the newest links of a person, so that forgotten ones don't pile up. */
+  async createInvite(invite: Pick<Invite, "code" | "userId" | "expiresAt">, keep: number): Promise<void> {
+    await db.insert(invites).values(invite);
+    const old = await db.select({ code: invites.code }).from(invites)
+      .where(eq(invites.userId, invite.userId)).orderBy(desc(invites.createdAt)).offset(keep);
+    if (old.length > 0) await db.delete(invites).where(inArray(invites.code, old.map(({ code }) => code)));
+  }
+
+  async getInvite(code: string) {
+    const [invite] = await db.select({ code: invites.code, from: summaryColumns }).from(invites)
+      .innerJoin(users, eq(invites.userId, users.id))
+      .where(and(eq(invites.code, code), gt(invites.expiresAt, new Date())));
+    return invite;
+  }
+
+  /**
+   * Uses up the link and makes the two friends at once: one of them sent it,
+   * the other one accepted. Returns undefined, and keeps the link, when that isn't possible.
+   */
+  async acceptInvite(code: string, userId: string): Promise<Friend | undefined> {
+    return db.transaction(async (tx) => {
+      // Of two people who open the link at the same moment, the second finds it used.
+      const [invite] = await tx.select().from(invites)
+        .where(and(eq(invites.code, code), gt(invites.expiresAt, new Date()))).for("update");
+      if (!invite || invite.userId === userId) return undefined;
+      const both = [invite.userId, userId];
+      await tx.select({ id: users.id }).from(users).where(inArray(users.id, both)).orderBy(users.id).for("update");
+      const [existing] = await tx.select().from(friends).where(friendshipBetween(invite.userId, userId));
+      if (existing && existing.status !== "pending") return undefined;
+      const [friend] = existing
+        ? await tx.update(friends).set({ status: "accepted" }).where(eq(friends.id, existing.id)).returning()
+        : await tx.insert(friends).values({ userId: invite.userId, friendId: userId, status: "accepted" }).returning();
+      await tx.update(users)
+        .set({ friendsCount: sql`coalesce(${users.friendsCount}, 0) + 1` }).where(inArray(users.id, both));
+      await tx.delete(invites).where(eq(invites.code, code));
+      return friend;
+    });
+  }
+
+  async deleteOldInvites(): Promise<void> {
+    await db.delete(invites).where(lt(invites.expiresAt, new Date()));
   }
 
   /** Declines a request, cancels one, or ends a friendship with any shared pet care. */

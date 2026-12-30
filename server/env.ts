@@ -22,6 +22,8 @@ function sessionSecret(): string {
 
 export const env = {
   port: parseInt(process.env.PORT || "5000", 10),
+  // Where people open Glimmer, for links in search results and previews. Render sets its own address.
+  publicUrl: (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || "http://localhost:5000").replace(/\/+$/, ""),
   databaseUrl: isTest ? undefined : process.env.DATABASE_URL,
   sessionSecret: sessionSecret(),
   // Cookies are HTTPS-only in production. COOKIE_SECURE=false allows trying a

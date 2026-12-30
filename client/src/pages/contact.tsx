@@ -69,23 +69,23 @@ export default function Contact() {
   const contactMethods = [
     {
       icon: <Mail className="w-6 h-6" />,
-      title: "Email Support",
+      title: "Support",
       description: "Get help with technical issues",
-      contact: "support@glimmer.app",
+      contact: "Use the form and choose a category",
       response: "Within 24 hours"
     },
     {
       icon: <MessageSquare className="w-6 h-6" />,
       title: "General Inquiries",
       description: "Questions about Glimmer",
-      contact: "hello@glimmer.app",
+      contact: "Use the form, we read every message",
       response: "Within 48 hours"
     },
     {
       icon: <Sparkles className="w-6 h-6" />,
       title: "Feature Requests",
       description: "Share your cosmic ideas",
-      contact: "features@glimmer.app",
+      contact: "Use the form and tell us your idea",
       response: "Within 1 week"
     }
   ];

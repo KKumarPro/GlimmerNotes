@@ -1,15 +1,18 @@
 import { useState } from "react";
-import { useParams } from "wouter";
+import { Link, useParams } from "wouter";
 import { GAMES, GAME_TYPES, type GameType } from "@shared/games";
 import { applyMove, canPlay, firstTurn, initialState, InvalidMove, viewGame, type PlayableGame } from "@shared/rules";
 import type { UserSummary } from "@shared/schema";
 import { GameTable } from "@/components/GameTable";
 import { personName } from "@/components/PersonAvatar";
 import { Button } from "@/components/ui/button";
+import { PageSkeleton } from "@/components/PageStates";
 import { useAuth } from "@/hooks/use-auth";
 import { useToast } from "@/hooks/use-toast";
 import NotFound from "@/pages/not-found";
 
+/** Someone who tries Glimmer without an account. */
+const VISITOR: UserSummary = { id: "visitor", username: "Player 1", displayName: null, avatar: "preset:0" };
 const GUEST: UserSummary = { id: "guest", username: "Player 2", displayName: null, avatar: "preset:1" };
 
 const newGame = (gameType: GameType, hostId: string): PlayableGame => ({
@@ -70,6 +73,7 @@ function SameScreenGame({ gameType, host }: { gameType: GameType; host: UserSumm
         </div>
       ) || undefined}
       footer={over && (
+        <div className="space-y-4">
         <Button
           className="bg-gradient-to-r from-primary to-accent glow-button"
           onClick={() => { setGame(newGame(gameType, host.id)); setViewerId(host.id); }}
@@ -77,6 +81,12 @@ function SameScreenGame({ gameType, host }: { gameType: GameType; host: UserSumm
         >
           Play again
         </Button>
+        {host.id === VISITOR.id && (
+          <p className="text-sm text-muted-foreground">
+            Want to play from afar too? <Link href="/auth?tab=register" className="text-primary underline" data-testid="link-join">Create a free account</Link>
+          </p>
+        )}
+        </div>
       )}
     />
   );
@@ -84,8 +94,10 @@ function SameScreenGame({ gameType, host }: { gameType: GameType; host: UserSumm
 
 export default function SameScreen() {
   const { gameType } = useParams<{ gameType: string }>();
-  const { user } = useAuth();
+  const { user, isLoading } = useAuth();
   const type = GAME_TYPES.find((known) => known === gameType);
-  if (!type || !user) return <NotFound />;
-  return <SameScreenGame key={type} gameType={type} host={user} />;
+  if (!type) return <NotFound />;
+  if (isLoading) return <PageSkeleton />;
+  const host = user ?? VISITOR;
+  return <SameScreenGame key={`${type}-${host.id}`} gameType={type} host={host} />;
 }

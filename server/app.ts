@@ -11,6 +11,7 @@ import { env, isProduction } from "./env";
 import { HttpError, handle, limiter } from "./http";
 import { logError, requestContext } from "./log";
 import { requestLog } from "./metrics";
+import { registerPageFiles } from "./pages";
 import { registerRoutes } from "./routes";
 
 function errorHandler(error: any, req: Request, res: Response, next: NextFunction) {
@@ -74,6 +75,7 @@ export function createApp(): { app: express.Express; server: Server; useErrorHan
   app.use("/api/account/avatar", express.json({ limit: "250kb" }));
   app.use(express.json({ limit: "50kb" }));
 
+  registerPageFiles(app);
   const server = registerRoutes(app);
   return { app, server, useErrorHandler: () => app.use(errorHandler) };
 }

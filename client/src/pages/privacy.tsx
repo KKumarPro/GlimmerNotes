@@ -1,3 +1,4 @@
+import { Link } from "wouter";
 import { motion } from "framer-motion";
 import { Layout } from "@/components/Layout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -88,7 +89,7 @@ export default function Privacy() {
                   <div>
                     <h4 className="font-semibold text-foreground mb-2">Memories and Content</h4>
                     <p className="text-muted-foreground">
-                      Glimmer stores your memories, messages, games, pet and profile picture so the app can work. Only you can see a memory, unless you share it with a friend. Your friends can see your profile picture. Chat messages are deleted 24 hours after they were sent, and finished games after a week.
+                      Glimmer stores your memories, messages, games, pet and profile picture so the app can work. Only you can see a memory, unless you share it with a friend. Your friends can see your profile picture. Someone who opens your invitation link sees your display name. Chat messages are deleted 24 hours after they were sent, and finished games after a week.
                     </p>
                   </div>
                   <div>
@@ -224,8 +225,7 @@ export default function Privacy() {
                     please don't hesitate to reach out:
                   </p>
                   <div className="space-y-2 text-muted-foreground">
-                    <p>Email: privacy@glimmer.app</p>
-                    <p>Address: Cosmic Privacy Office, Glimmer Universe</p>
+                    <p>Write to us on the <Link href="/contact" className="text-primary underline">Contact page</Link>.</p>
                   </div>
                 </CardContent>
               </Card>

@@ -45,7 +45,8 @@ export const requestLog: RequestHandler = (req, res, next) => {
     record(req.route ? `${req.method} ${req.baseUrl}${req.route.path}` : "other", res.statusCode, ms);
     log("request", {
       method: req.method,
-      path: req.originalUrl.split("?")[0],
+      // Whoever knows the code of an invitation can use it.
+      path: req.originalUrl.split("?")[0].replace(/^(\/api\/invites\/)[^/]+/, "$1:code"),
       status: res.statusCode,
       ms: Math.round(ms),
     });

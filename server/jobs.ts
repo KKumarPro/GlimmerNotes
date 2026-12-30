@@ -13,6 +13,7 @@ export async function cleanUp() {
     storage.deleteExpiredSessions(),
     storage.deleteOldHistory(),
     storage.deleteOldEmailCodes(),
+    storage.deleteOldInvites(),
     storage.deleteOldNotifications(),
     announceReadyEggs(),
   ]);

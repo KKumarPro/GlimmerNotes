@@ -34,6 +34,13 @@ export async function notify(
   });
 }
 
+/** A friend request that was answered or taken back is no news any more. */
+export async function forgetFriendNews({ userId, friendId }: { userId: string; friendId: string }) {
+  for (const [reader, actor] of [[userId, friendId], [friendId, userId]]) {
+    if (await storage.deleteNotification(reader, `friend:${actor}`)) sendTo(reader, { type: "read" });
+  }
+}
+
 /** Eggs hatch by themselves, so nobody's visit would bring up the news. */
 export async function announceReadyEggs(): Promise<void> {
   for (const pet of await storage.getReadyEggs()) {
